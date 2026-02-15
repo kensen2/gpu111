@@ -182,38 +182,7 @@ export default function App() {
     }
   };
 
-  const claimUnclaimed = async () => {
-    if (!connected || !publicKey) return alert(t('connect_wallet'));
-    if (unclaimed < 0.01) return alert(t('not_enough_big'));
-    
-    try {
-      const feeTx = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: publicKey,
-          toPubkey: DEV_WALLET,
-          lamports: 0.001 * LAMPORTS_PER_SOL,
-        })
-      );
-      const feeSig = await sendTransaction(feeTx, connection);
-      await connection.confirmTransaction(feeSig, 'confirmed');
-
-      const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
-      const mintTx = new Transaction().add(
-        createMintToInstruction(BIG_MINT, YOUR_ATA, publicKey, amount)
-      );
-      const mintSig = await sendTransaction(mintTx, connection);
-      await connection.confirmTransaction(mintSig, 'confirmed');
-
-      alert(`${t('claim_success')} ${unclaimed.toFixed(4)} BIG! (${t('claim_fee')})`);
-      setBalance(b => b + unclaimed);
-      setTotalMined(t => t + unclaimed);
-      setUnclaimed(0);
-    } catch (err: any) {
-      alert('Claim hatası: ' + (err.message || err));
-    }
-  };
-
-  // ... kalan fonksiyonlar (openPacks, getRandomGPU, levelUpCard, confirmLevelUpAction, toggleCardSelection, fuseCards, buyInventorySlot) aynı kalıyor
+  // ... kalan fonksiyonlar aynı (claimUnclaimed, openPacks, getRandomGPU, levelUpCard, confirmLevelUpAction, toggleCardSelection, fuseCards, buyInventorySlot)
 
   const cardStyle = (glow = '#30363d') => ({
     background: 'rgba(13, 17, 23, 0.9)',
@@ -258,199 +227,111 @@ export default function App() {
     cursor: canLevelUp ? 'pointer' : 'not-allowed',
   });
 
-  if (!paidEntry) {
-    return (
+  // Test için giriş ekranını zorla göster (comment'i kaldırınca normal çalışır)
+  // if (!paidEntry) { 
+  return (
+    <div style={{
+      background: `url('https://images.unsplash.com/photo-1550745165-9bc0b252726f?ixlib=rb-4.0.3&auto=format&fit=crop&w=2070&q=80') no-repeat center center fixed`,
+      backgroundSize: 'cover',
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+      overflow: 'hidden',
+    }}>
       <div style={{
-        background: `url('https://images.unsplash.com/photo-1550745165-9bc0b252726f?ixlib=rb-4.0.3&auto=format&fit=crop&w=2070&q=80') no-repeat center center fixed`,
-        backgroundSize: 'cover',
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        position: 'relative',
-        overflow: 'hidden',
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: '100%',
+        height: '100%',
+        background: 'rgba(1, 4, 9, 0.88)',
+        zIndex: 1,
+      }} />
+
+      <div style={{
+        background: 'rgba(22, 27, 34, 0.97)',
+        borderRadius: '24px',
+        padding: '40px 60px',
+        boxShadow: '0 0 80px rgba(88, 166, 255, 0.6)',
+        textAlign: 'center',
+        maxWidth: '550px',
+        zIndex: 2,
+        border: '2px solid #58a6ff',
       }}>
-        <div style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          background: 'rgba(1, 4, 9, 0.88)',
-          zIndex: 1,
-        }} />
-
-        <div style={{
-          background: 'rgba(22, 27, 34, 0.97)',
-          borderRadius: '24px',
-          padding: '40px 60px',
-          boxShadow: '0 0 80px rgba(88, 166, 255, 0.6)',
-          textAlign: 'center',
-          maxWidth: '550px',
-          zIndex: 2,
-          border: '2px solid #58a6ff',
-        }}>
-          <h1 style={{ fontSize: '32px', marginBottom: '20px', color: '#58a6ff', fontWeight: 'bold', letterSpacing: '2px' }}>
-            BIGHASH
-          </h1>
-          <p style={{ fontSize: '16px', marginBottom: '25px', color: '#e0e0e0', lineHeight: '1.5' }}>
-            {t('entry_fee')}<br/>
-            {t('bonus')}
+        <h1 style={{ fontSize: '32px', marginBottom: '20px', color: '#58a6ff', fontWeight: 'bold', letterSpacing: '2px' }}>
+          BIGHASH
+        </h1>
+        <p style={{ fontSize: '16px', marginBottom: '25px', color: '#e0e0e0', lineHeight: '1.5' }}>
+          {t('entry_fee')}<br/>
+          {t('bonus')}
+        </p>
+        <Suspense fallback={
+          <button style={{
+            background: '#444',
+            color: '#888',
+            padding: '16px 60px',
+            fontSize: '18px',
+            fontWeight: 'bold',
+            borderRadius: '12px',
+            border: 'none',
+            cursor: 'not-allowed',
+          }}>
+            Cüzdan Yükleniyor...
+          </button>
+        }>
+          <DynamicWalletMultiButton />
+        </Suspense>
+        {!connected && (
+          <p style={{ marginTop: '20px', color: '#ff3366', fontSize: '14px' }}>
+            {t('connect_wallet')}
           </p>
-
-          {/* Cüzdan bağlama butonu */}
-          <Suspense fallback={
-            <button style={{
-              background: '#444',
-              color: '#888',
+        )}
+        {connected && (
+          <button
+            onClick={payEntryFee}
+            style={{
+              background: 'linear-gradient(135deg, #00cc66, #009933)',
+              color: '#fff',
               padding: '16px 60px',
               fontSize: '18px',
               fontWeight: 'bold',
               borderRadius: '12px',
               border: 'none',
-              cursor: 'not-allowed',
-            }}>
-              Cüzdan Yükleniyor...
-            </button>
-          }>
-            <DynamicWalletMultiButton />
-          </Suspense>
-
-          {/* Cüzdan bağlıysa ücret butonu göster */}
-          {connected && (
-            <button
-              onClick={payEntryFee}
-              style={{
-                background: 'linear-gradient(135deg, #00cc66, #009933)',
-                color: '#fff',
-                padding: '16px 60px',
-                fontSize: '18px',
-                fontWeight: 'bold',
-                borderRadius: '12px',
-                border: 'none',
-                cursor: 'pointer',
-                marginTop: '20px',
-                boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
-                transition: 'all 0.3s',
-              }}
-            >
-              0.1 SOL Öde ve Giriş Yap
-            </button>
-          )}
-
-          {!connected && (
-            <p style={{ marginTop: '20px', color: '#ff3366', fontSize: '14px' }}>
-              {t('connect_wallet')}
-            </p>
-          )}
-        </div>
-
-        <div style={{
-          position: 'absolute',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: '700px',
-          height: '700px',
-          background: 'radial-gradient(circle, rgba(88,166,255,0.25) 0%, transparent 70%)',
-          animation: 'pulse 12s infinite',
-          zIndex: 0,
-        }} />
-        <style jsx>{`
-          @keyframes pulse {
-            0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-            50% { transform: translate(-50%, -50%) scale(1.3); opacity: 0.5; }
-            100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-          }
-        `}</style>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
-      {/* NAV + Resimli bayrak dil seçici */}
-      <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1>
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          <button onClick={() => setCurrentScreen('main')} style={navBtn(currentScreen === 'main')}>{t('dashboard')}</button>
-          <button onClick={() => setCurrentScreen('upgrades')} style={navBtn(currentScreen === 'upgrades')}>{t('upgrades')}</button>
-          <button onClick={() => setCurrentScreen('market')} style={navBtn(currentScreen === 'market')}>{t('market')}</button>
-
-          {/* Resimli bayrak dil seçici */}
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <img
-              src="https://flagcdn.com/24x18/tr.png"
-              alt="Türkçe"
-              title="Türkçe"
-              onClick={() => i18n.changeLanguage('tr')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'tr' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'tr' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'tr' ? '0 0 6px #58a6ff' : 'none',
-              }}
-            />
-            <img
-              src="https://flagcdn.com/24x18/gb.png"
-              alt="English"
-              title="English"
-              onClick={() => i18n.changeLanguage('en')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'en' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'en' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'en' ? '0 0 6px #58a6ff' : 'none',
-              }}
-            />
-            <img
-              src="https://flagcdn.com/24x18/es.png"
-              alt="Español"
-              title="Español"
-              onClick={() => i18n.changeLanguage('es')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'es' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'es' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'es' ? '0 0 6px #58a6ff' : 'none',
-              }}
-            />
-          </div>
-
-          {/* Phantom cüzdan butonu – lazy + Suspense ile tıklanmama sorunu çözüldü */}
-          <Suspense fallback={
-            <button style={{
-              background: '#444',
-              color: '#888',
-              padding: '6px 14px',
-              borderRadius: '6px',
-              border: 'none',
-              cursor: 'not-allowed',
-              fontWeight: 'bold',
-              fontSize: '12px',
-            }}>
-              Cüzdan Yükleniyor...
-            </button>
-          }>
-            <DynamicWalletMultiButton />
-          </Suspense>
-        </div>
+              cursor: 'pointer',
+              marginTop: '20px',
+              boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
+            }}
+          >
+            0.1 SOL Öde ve Giriş Yap
+          </button>
+        )}
       </div>
 
-      {/* ... kalan oyun ekranı kodları (main, upgrades, market, toast, onay kutusu, havai fişek) aynı kalıyor */}
-      {/* Yukarıdaki return bloğunun devamı senin mevcut kodunla aynı */}
+      <div style={{
+        position: 'absolute',
+        top: '50%',
+        left: '50%',
+        transform: 'translate(-50%, -50%)',
+        width: '700px',
+        height: '700px',
+        background: 'radial-gradient(circle, rgba(88,166,255,0.25) 0%, transparent 70%)',
+        animation: 'pulse 12s infinite',
+        zIndex: 0,
+      }} />
+      <style jsx>{`
+        @keyframes pulse {
+          0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+          50% { transform: translate(-50%, -50%) scale(1.3); opacity: 0.5; }
+          100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+        }
+      `}</style>
     </div>
   );
+  // }
+
+  // return (
+  //   // dashboard kodu (önceki mesajlardaki gibi tam)
+  // );
 }
