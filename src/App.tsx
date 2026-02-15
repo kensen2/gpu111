@@ -11,7 +11,7 @@ const DynamicWalletMultiButton = React.lazy(() =>
 
 export default function App() {
   const { t, i18n, ready } = useTranslation();
-  const { publicKey, connected, sendTransaction } from useWallet();
+  const { publicKey, connected, sendTransaction } = useWallet();
   const { connection } = useConnection();
 
   if (!ready) {
@@ -182,7 +182,38 @@ export default function App() {
     }
   };
 
-  // ... kalan fonksiyonlar (claimUnclaimed, openPacks, getRandomGPU, levelUpCard, confirmLevelUpAction, toggleCardSelection, fuseCards, buyInventorySlot) aynı kalıyor
+  const claimUnclaimed = async () => {
+    if (!connected || !publicKey) return alert(t('connect_wallet'));
+    if (unclaimed < 0.01) return alert(t('not_enough_big'));
+    
+    try {
+      const feeTx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: publicKey,
+          toPubkey: DEV_WALLET,
+          lamports: 0.001 * LAMPORTS_PER_SOL,
+        })
+      );
+      const feeSig = await sendTransaction(feeTx, connection);
+      await connection.confirmTransaction(feeSig, 'confirmed');
+
+      const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
+      const mintTx = new Transaction().add(
+        createMintToInstruction(BIG_MINT, YOUR_ATA, publicKey, amount)
+      );
+      const mintSig = await sendTransaction(mintTx, connection);
+      await connection.confirmTransaction(mintSig, 'confirmed');
+
+      alert(`${t('claim_success')} ${unclaimed.toFixed(4)} BIG! (${t('claim_fee')})`);
+      setBalance(b => b + unclaimed);
+      setTotalMined(t => t + unclaimed);
+      setUnclaimed(0);
+    } catch (err: any) {
+      alert('Claim hatası: ' + (err.message || err));
+    }
+  };
+
+  // ... kalan fonksiyonlar (openPacks, getRandomGPU, levelUpCard, confirmLevelUpAction, toggleCardSelection, fuseCards, buyInventorySlot) aynı kalıyor
 
   const cardStyle = (glow = '#30363d') => ({
     background: 'rgba(13, 17, 23, 0.9)',
@@ -298,7 +329,7 @@ export default function App() {
                 borderRadius: '12px',
                 border: 'none',
                 cursor: 'pointer',
-                marginTop: '15px',
+                marginTop: '20px',
                 boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
                 transition: 'all 0.3s',
               }}
@@ -325,6 +356,13 @@ export default function App() {
           animation: 'pulse 12s infinite',
           zIndex: 0,
         }} />
+        <style jsx>{`
+          @keyframes pulse {
+            0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+            50% { transform: translate(-50%, -50%) scale(1.3); opacity: 0.5; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+          }
+        `}</style>
       </div>
     );
   }
@@ -332,9 +370,7 @@ export default function App() {
   return (
     <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
       {/* NAV + Resimli bayrak dil seçici */}
-      <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space 
-
--between', alignItems: 'center' }}>
+      <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
           <button onClick={() => setCurrentScreen('main')} style={navBtn(currentScreen === 'main')}>{t('dashboard')}</button>
