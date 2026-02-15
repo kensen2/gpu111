@@ -4,15 +4,16 @@ import { PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana
 import { getAssociatedTokenAddressSync, createTransferCheckedInstruction, createMintToInstruction } from '@solana/spl-token';
 import { useTranslation } from 'react-i18next';
 
-// WalletMultiButton'ı dinamik yükle (client-side only - Vercel için zorunlu)
-const WalletMultiButton = React.lazy(() => import('@solana/wallet-adapter-react-ui').then(mod => ({ default: mod.WalletMultiButton })));
+// WalletMultiButton'ı dinamik yükle (Vercel'de tıklanmama sorununu çözer)
+const DynamicWalletMultiButton = React.lazy(() =>
+  import('@solana/wallet-adapter-react-ui').then(mod => ({ default: mod.WalletMultiButton }))
+);
 
 export default function App() {
   const { t, i18n, ready } = useTranslation();
   const { publicKey, connected, sendTransaction } = useWallet();
   const { connection } = useConnection();
 
-  // i18n hazır değilse loading göster
   if (!ready) {
     return (
       <div style={{
@@ -22,7 +23,7 @@ export default function App() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        fontSize: '18px', // küçültülmüş
+        fontSize: '18px',
       }}>
         Yükleniyor... Dil desteği hazırlanıyor
       </div>
@@ -212,7 +213,148 @@ export default function App() {
     }
   };
 
-  // ... kalan fonksiyonlar (openPacks, getRandomGPU, levelUpCard, confirmLevelUpAction, toggleCardSelection, fuseCards, buyInventorySlot) aynı kalıyor
+  const openPacks = async (count: number) => {
+    if (inventory.length + count > maxInventorySlots) {
+      return setToastMessage(t('inventory_full', { max: maxInventorySlots }));
+    }
+    if (!connected || !publicKey) return alert(t('connect_wallet'));
+    const price = count === 1 ? 1 : count === 5 ? 5 : 10;
+    if (onChainBalance < price) return alert(t('not_enough_big', { price }));
+    setIsOpening(true);
+    setMultiDrop(null);
+    try {
+      const fromAta = getAssociatedTokenAddressSync(BIG_MINT, publicKey);
+      const toAta = YOUR_ATA;
+      const tx = new Transaction().add(
+        createTransferCheckedInstruction(
+          fromAta,
+          BIG_MINT,
+          toAta,
+          publicKey,
+          BigInt(price * 1_000_000_000),
+          9
+        )
+      );
+      const sig = await sendTransaction(tx, connection);
+      await connection.confirmTransaction(sig, 'confirmed');
+      const drops = Array.from({ length: count }, getRandomGPU);
+      setInventory(prev => [...prev, ...drops.map(d => ({ ...d, level: 1 }))]);
+      setHashrate(h => h + drops.reduce((s, g) => s + g.boost, 0));
+      setMultiDrop(drops);
+    } catch (err: any) {
+      alert('Hata: ' + (err.message || err));
+    } finally {
+      setIsOpening(false);
+    }
+  };
+
+  const getRandomGPU = () => {
+    const r = Math.random() * 100;
+    if (r > 98) return { name: 'RTX 5090 Liquid', boost: 600, color: '#e5e7eb', tier: 'PLATINUM', img: 'https://preview.redd.it/geforce-rtx-5090-review-megathread-v0-3568lwrnwqee1.jpg?width=3840&format=pjpg&auto=webp&s=fb2c62506ef90f6e3089277f138629e33f379d19' };
+    if (r > 85) return { name: 'RTX 4090 OC', boost: 150, color: '#fbbf24', tier: 'GOLD', img: 'https://www.nvidia.com/content/dam/en-zz/Solutions/geforce/news/geforce-rtx-4090-out-now/geforce-rtx-4090-out-now-ogimage.jpg' };
+    if (r > 60) return { name: 'RTX 3080 Ti', boost: 45, color: '#94a3b8', tier: 'SILVER', img: 'https://i.redd.it/dmd6lf9jdr851.jpg' };
+    return { name: 'GTX 1660 Super', boost: 10, color: '#b45309', tier: 'BRONZE', img: 'https://m.media-amazon.com/images/I/812EJot7pmL.jpg' };
+  };
+
+  const levelUpCard = (index) => {
+    const card = inventory[index];
+    if (!card || card.level >= 5) return;
+
+    const nextLevel = (card.level || 1) + 1;
+    const cost = levelCosts[nextLevel];
+    if (balance < cost) return setToastMessage(t('not_enough_big', { price: cost }));
+
+    setConfirmLevelUp({ index, nextLevel, cost });
+  };
+
+  const confirmLevelUpAction = () => {
+    if (!confirmLevelUp) return;
+    const { index, nextLevel, cost } = confirmLevelUp;
+
+    setBalance(b => b - cost);
+    const newInventory = [...inventory];
+    newInventory[index] = { ...newInventory[index], level: nextLevel };
+    setInventory(newInventory);
+
+    setToastMessage(t('level_up_success', { level: nextLevel, boost: ((levelBoostMultipliers[nextLevel] - 1) * 100).toFixed(0) }));
+    setTimeout(() => setToastMessage(''), 3000);
+
+    const audio = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-coin-win-notification-1939.mp3');
+    audio.volume = 0.4;
+    audio.play().catch(e => console.log('Ses çalma hatası:', e));
+
+    setConfirmLevelUp(null);
+  };
+
+  const toggleCardSelection = (index) => {
+    setSelectedCards(prev => {
+      if (prev.includes(index)) {
+        return prev.filter(i => i !== index);
+      }
+      if (prev.length >= 2) {
+        setToastMessage(t('select_two'));
+        return prev;
+      }
+      return [...prev, index];
+    });
+  };
+
+  const fuseCards = () => {
+    if (selectedCards.length !== 2) return setToastMessage(t('select_two'));
+    if (balance < 10) return setToastMessage(t('not_enough_big', { price: 10 }));
+
+    const [i1, i2] = selectedCards.sort((a, b) => a - b);
+    const card1 = inventory[i1];
+    const card2 = inventory[i2];
+
+    if (card1.name !== card2.name) return setToastMessage(t('same_card'));
+    if (card1.tier === 'PLATINUM') return setToastMessage(t('max_tier'));
+
+    setBalance(b => b - 10);
+
+    const tierOrder = ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'];
+    const currentTierIndex = tierOrder.indexOf(card1.tier);
+    const newTier = tierOrder[currentTierIndex + 1];
+    const newBoost = Math.floor(card1.boost * 2.5);
+    const newName = card1.name.replace('1660', '3080').replace('3080', '4090').replace('4090', '5090');
+
+    const newCard = { ...card1, tier: newTier, boost: newBoost, name: newName, level: 1 };
+
+    const newInventory = inventory.filter((_, i) => i !== i1 && i !== i2);
+    newInventory.push(newCard);
+
+    setInventory(newInventory);
+    setSelectedCards([]);
+
+    setToastMessage(t('merge_success'));
+    setTimeout(() => setToastMessage(''), 3000);
+
+    setFuseCelebration(true);
+    setTimeout(() => setFuseCelebration(false), 3000);
+  };
+
+  const buyInventorySlot = async (slotsToAdd, solAmount) => {
+    if (!connected || !publicKey) return setToastMessage(t('connect_slot'));
+    
+    try {
+      const tx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: publicKey,
+          toPubkey: DEV_WALLET,
+          lamports: solAmount * LAMPORTS_PER_SOL,
+        })
+      );
+      const sig = await sendTransaction(tx, connection);
+      await connection.confirmTransaction(sig, 'confirmed');
+
+      setMaxInventorySlots(prev => prev + slotsToAdd);
+      setToastMessage(t('slot_success', { slots: slotsToAdd, newLimit: maxInventorySlots + slotsToAdd }));
+      setTimeout(() => setToastMessage(''), 3000);
+    } catch (err: any) {
+      setToastMessage('Ödeme hatası: ' + (err.message || err));
+      setTimeout(() => setToastMessage(''), 3000);
+    }
+  };
 
   const cardStyle = (glow = '#30363d') => ({
     background: 'rgba(13, 17, 23, 0.9)',
@@ -282,17 +424,17 @@ export default function App() {
         <div style={{
           background: 'rgba(22, 27, 34, 0.97)',
           borderRadius: '24px',
-          padding: '40px 60px', // küçültülmüş padding
+          padding: '40px 60px',
           boxShadow: '0 0 80px rgba(88, 166, 255, 0.6)',
           textAlign: 'center',
-          maxWidth: '550px', // küçültülmüş genişlik
+          maxWidth: '550px',
           zIndex: 2,
           border: '2px solid #58a6ff',
         }}>
-          <h1 style={{ fontSize: '32px', marginBottom: '20px', color: '#58a6ff', fontWeight: 'bold', letterSpacing: '2px' }}> {/* %50 küçültüldü */}
+          <h1 style={{ fontSize: '32px', marginBottom: '20px', color: '#58a6ff', fontWeight: 'bold', letterSpacing: '2px' }}>
             BIGHASH
           </h1>
-          <p style={{ fontSize: '16px', marginBottom: '25px', color: '#e0e0e0', lineHeight: '1.5' }}> {/* %50 küçültüldü */}
+          <p style={{ fontSize: '16px', marginBottom: '25px', color: '#e0e0e0', lineHeight: '1.5' }}>
             {t('entry_fee')}<br/>
             {t('bonus')}
           </p>
@@ -302,8 +444,8 @@ export default function App() {
             style={{
               background: connected ? 'linear-gradient(135deg, #00cc66, #009933)' : '#444',
               color: connected ? '#fff' : '#888',
-              padding: '16px 60px', // küçültülmüş padding
-              fontSize: '18px', // küçültülmüş font
+              padding: '16px 60px',
+              fontSize: '18px',
               fontWeight: 'bold',
               borderRadius: '12px',
               border: 'none',
@@ -315,7 +457,7 @@ export default function App() {
             {connected ? t('pay_button') : t('connect_wallet')}
           </button>
           {!connected && (
-            <p style={{ marginTop: '20px', color: '#ff3366', fontSize: '14px' }}> {/* %50 küçültüldü */}
+            <p style={{ marginTop: '20px', color: '#ff3366', fontSize: '14px' }}>
               {t('connect_wallet')}
             </p>
           )}
@@ -326,7 +468,7 @@ export default function App() {
           top: '50%',
           left: '50%',
           transform: 'translate(-50%, -50%)',
-          width: '700px', // küçültülmüş
+          width: '700px',
           height: '700px',
           background: 'radial-gradient(circle, rgba(88,166,255,0.25) 0%, transparent 70%)',
           animation: 'pulse 12s infinite',
@@ -347,7 +489,7 @@ export default function App() {
     <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
       {/* NAV + Resimli bayrak dil seçici */}
       <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1> {/* küçültüldü */}
+        <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
           <button onClick={() => setCurrentScreen('main')} style={navBtn(currentScreen === 'main')}>{t('dashboard')}</button>
           <button onClick={() => setCurrentScreen('upgrades')} style={navBtn(currentScreen === 'upgrades')}>{t('upgrades')}</button>
@@ -405,14 +547,27 @@ export default function App() {
             />
           </div>
 
-          {/* Phantom cüzdan butonu dinamik (tıklanmama sorunu çözüldü) */}
-          <Suspense fallback={<div style={{ color: '#fff' }}>Cüzdan Yükleniyor...</div>}>
-            <WalletMultiButton />
+          {/* Phantom cüzdan butonu – dinamik yükleniyor, tıklanma sorunu çözüldü */}
+          <Suspense fallback={
+            <button style={{
+              background: '#444',
+              color: '#888',
+              padding: '6px 14px',
+              borderRadius: '6px',
+              border: 'none',
+              cursor: 'not-allowed',
+              fontWeight: 'bold',
+              fontSize: '12px',
+            }}>
+              Cüzdan Yükleniyor...
+            </button>
+          }>
+            <DynamicWalletMultiButton />
           </Suspense>
         </div>
       </div>
 
-      {/* ... kalan oyun ekranı kodları (main, upgrades, market, toast, onay kutusu, havai fişek) aynı kalıyor */}
+      {/* ... kalan kod (giriş ekranı, dashboard, upgrades, market, toast, onay kutusu, havai fişek) aynı kalıyor */}
       {/* Yukarıdaki return bloğunun devamı senin mevcut kodunla aynı */}
     </div>
   );
