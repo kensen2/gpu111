@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [
     react(),
     nodePolyfills({
-      include: ['buffer'], // Buffer'ı tarayıcıya ekle (spl-token için zorunlu)
+      include: ['buffer'],
       globals: {
         Buffer: true,
       },
@@ -19,7 +19,13 @@ export default defineConfig({
   define: {
     global: 'globalThis',
   },
+  server: {
+    mimeTypes: {
+      'js': 'application/javascript',
+      'mjs': 'application/javascript',
+    },
+  },
   optimizeDeps: {
-    include: ['@solana/web3.js', '@solana/spl-token'], // Solana paketlerini önceden optimize et
+    include: ['@solana/web3.js', '@solana/spl-token'],
   },
 })
