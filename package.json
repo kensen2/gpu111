@@ -40,3 +40,13 @@
     "vite-plugin-node-polyfills": "^0.2.0"
   }
 }
+"dependencies": {
+  "react": "^18.3.1",
+  "react-dom": "^18.3.1",
+  // ... diğer bağımlılıklar aynı
+},
+"devDependencies": {
+  "@vitejs/plugin-react": "^4.3.1",
+  "vite": "^5.4.8",
+  // ... diğer dev bağımlılıklar aynı
+}
