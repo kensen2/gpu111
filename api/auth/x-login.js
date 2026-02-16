@@ -5,23 +5,24 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
   const state = crypto.randomBytes(16).toString('hex');
-  const codeVerifier = crypto.randomBytes(32).toString('base64url');
-  const codeChallenge = codeVerifier; // plain method (daha güvenli S256 istersen söyle)
 
-  // State ve code_verifier'ı cookie'ye yaz (CSRF koruması)
+  // Code verifier ve challenge (S256 daha güvenli)
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+
   res.setHeader('Set-Cookie', [
-    `x_state=${state}; Path=/; HttpOnly; Secure; SameSite=Strict`,
-    `x_code_verifier=${codeVerifier}; Path=/; HttpOnly; Secure; SameSite=Strict`
+    `x_state=${state}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=3600`,
+    `x_code_verifier=${codeVerifier}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=3600`
   ]);
 
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: process.env.X_CLIENT_ID,
-    redirect_uri: `${req.headers.origin || 'https://bighash-game-test.vercel.app'}/api/auth/x-callback`,
+    redirect_uri: 'https://bighash-game-test.vercel.app/api/auth/x-callback',
     scope: 'users.read tweet.read offline.access',
     state,
     code_challenge: codeChallenge,
-    code_challenge_method: 'plain'
+    code_challenge_method: 'S256' // ← Değişiklik burada: plain yerine S256
   });
 
   const authUrl = `https://x.com/i/oauth2/authorize?${params.toString()}`;
