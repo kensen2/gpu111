@@ -248,35 +248,52 @@ export default function App() {
   };
 
   const claimUnclaimed = async () => {
-    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
-    if (unclaimed < 0.01) return setToastMessage(t('not_enough_big'));
+  if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
+  if (unclaimed < 0.01) return setToastMessage('Not enough BIG!');
 
-    try {
-      const feeTx = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: publicKey,
-          toPubkey: DEV_WALLET,
-          lamports: 0.001 * LAMPORTS_PER_SOL,
-        })
-      );
-      const feeSig = await sendTransaction(feeTx, connection);
-      await connection.confirmTransaction(feeSig, 'confirmed');
+  try {
+    // 1. Fee ödemesi (herkes öder)
+    const feeTx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: publicKey,
+        toPubkey: DEV_WALLET,
+        lamports: 0.001 * LAMPORTS_PER_SOL,
+      })
+    );
+    const feeSig = await sendTransaction(feeTx, connection);
+    await connection.confirmTransaction(feeSig, 'confirmed');
 
-      const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
-      const mintTx = new Transaction().add(
-        createMintToInstruction(BIG_MINT, YOUR_ATA, publicKey, amount)
-      );
-      const mintSig = await sendTransaction(mintTx, connection);
-      await connection.confirmTransaction(mintSig, 'confirmed');
+    // 2. Mint işlemi (MINT AUTHORITY = KULLANICI CÜZDANI)
+    const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
+    const mintTx = new Transaction().add(
+      createMintToInstruction(
+        BIG_MINT, 
+        YOUR_ATA, 
+        publicKey,        // ← BURASI ÖNEMLİ: Authority artık kullanıcı
+        amount
+      )
+    );
 
-      setToastMessage(t('claim_success', { amount: unclaimed.toFixed(4) }));
-      setBalance(b => b + unclaimed);
-      setTotalMined(t => t + unclaimed);
-      setUnclaimed(0);
-    } catch (err: any) {
-      setToastMessage(`Claim error: ${err.message || 'Unknown error'}`);
-    }
-  };
+    // Blockhash ve context slot ekle (Phantom hatalarını önler)
+    const { context } = await connection.getLatestBlockhashAndContext();
+    mintTx.recentBlockhash = context.blockhash;
+    mintTx.feePayer = publicKey;
+
+    const mintSig = await sendTransaction(mintTx, connection, {
+      minContextSlot: context.slot,
+      skipPreflight: true,  // Hız için
+    });
+    await connection.confirmTransaction(mintSig, 'confirmed');
+
+    setToastMessage(`Successfully claimed ${unclaimed.toFixed(4)} BIG!`);
+    setBalance(b => b + unclaimed);
+    setTotalMined(t => t + unclaimed);
+    setUnclaimed(0);
+  } catch (err: any) {
+    console.error('Claim error:', err);
+    setToastMessage('Claim failed: ' + (err.message || 'Unexpected error'));
+  }
+};
 
   const openPacks = async (count: number) => {
     const currentSlots = inventory.length;
