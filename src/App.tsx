@@ -4,10 +4,21 @@ import { PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana
 import { getAssociatedTokenAddressSync, createTransferInstruction, createMintToInstruction } from '@solana/spl-token';
 import { useTranslation } from 'react-i18next';
 
-// WalletMultiButton'ı lazy yükle (tıklanmama sorunu çözüldü)
+// WalletMultiButton'ı lazy yükle
 const DynamicWalletMultiButton = React.lazy(() =>
   import('@solana/wallet-adapter-react-ui').then(mod => ({ default: mod.WalletMultiButton }))
 );
+
+interface GPU {
+  name: string;
+  boost: number;
+  color: string;
+  tier: string;
+  img: string;
+  level: number;
+  energy: number;
+  lastEnergyUpdate: number;
+}
 
 export default function App() {
   const { t, i18n, ready } = useTranslation();
@@ -15,19 +26,7 @@ export default function App() {
   const { connection } = useConnection();
 
   if (!ready) {
-    return (
-      <div style={{
-        minHeight: '100vh',
-        backgroundColor: '#010409',
-        color: '#fff',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: '18px',
-      }}>
-        Yükleniyor... Dil desteği hazırlanıyor
-      </div>
-    );
+    return <div style={{ minHeight: '100vh', background: '#010409', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Yükleniyor...</div>;
   }
 
   const BIG_MINT = new PublicKey("Dqog4vojU8849bzZUQPbLRVM2G9ygchCSKQpvCGABKiJ");
@@ -36,6 +35,12 @@ export default function App() {
 
   const ENTRY_FEE_LAMPORTS = 0.1 * LAMPORTS_PER_SOL;
 
+  const ENERGY_DECAY_RATE = 10;
+  const REPAIR_COST = 10;
+  const TEST_DECAY_INTERVAL = 360000;
+  const REPAIR_ENERGY_THRESHOLD = 20;
+  const DAILY_POOL = 100000;
+
   const loadGame = () => {
     const saved = localStorage.getItem('gpu_final_v2');
     if (saved) {
@@ -43,6 +48,11 @@ export default function App() {
         const parsed = JSON.parse(saved);
         parsed.paidEntry = parsed.paidEntry === true;
         parsed.maxInventorySlots = Number(parsed.maxInventorySlots) || 5;
+        parsed.inventory = parsed.inventory?.map((g: any) => ({
+          ...g,
+          energy: g.energy ?? 100,
+          lastEnergyUpdate: g.lastEnergyUpdate ?? Date.now()
+        })) || [];
         return parsed;
       } catch (e) {
         console.error('LocalStorage parse hatası:', e);
@@ -55,7 +65,7 @@ export default function App() {
       hashrate: 1.0,
       inventory: [],
       totalMined: 0,
-      upgrades: { efficiency: { level: 0, costBase: 50000 }, cooling: { level: 0, costBase: 100000 }, power: { level: 0, costBase: 200000 } },
+      upgrades: { efficiency: { level: 0 }, cooling: { level: 0 }, power: { level: 0 } },
       lastHalvingTime: Date.now(),
       currentHalvingCycle: 0,
       lastOpenTime: Date.now(),
@@ -65,71 +75,108 @@ export default function App() {
   };
 
   const initialData = loadGame();
-  const [currentScreen, setCurrentScreen] = useState('main');
+
+  const [currentScreen, setCurrentScreen] = useState<'main' | 'upgrades' | 'market'>('main');
   const [balance, setBalance] = useState(initialData.balance);
   const [unclaimed, setUnclaimed] = useState(initialData.unclaimed);
   const [hashrate, setHashrate] = useState(initialData.hashrate);
-  const [inventory, setInventory] = useState(initialData.inventory || []);
-  const [totalMined, setTotalMined] = useState(initialData.totalMined || 0);
-  const [upgrades, setUpgrades] = useState(initialData.upgrades);
+  const [inventory, setInventory] = useState<GPU[]>(initialData.inventory);
+  const [totalMined, setTotalMined] = useState(initialData.totalMined);
+  const [upgrades] = useState(initialData.upgrades);
   const [lastHalvingTime, setLastHalvingTime] = useState(initialData.lastHalvingTime);
   const [currentHalvingCycle, setCurrentHalvingCycle] = useState(initialData.currentHalvingCycle);
   const [lastOpenTime, setLastOpenTime] = useState(initialData.lastOpenTime);
-  const [paidEntry, setPaidEntry] = useState(initialData.paidEntry);
-  const [maxInventorySlots, setMaxInventorySlots] = useState(Number(initialData.maxInventorySlots) || 5);
+  const [paidEntry, setPaidEntry] = useState(!!initialData.paidEntry);
+  const [maxInventorySlots, setMaxInventorySlots] = useState(initialData.maxInventorySlots);
   const [isOpening, setIsOpening] = useState(false);
-  const [multiDrop, setMultiDrop] = useState(null);
+  const [multiDrop, setMultiDrop] = useState<GPU[] | null>(null);
   const [onChainBalance, setOnChainBalance] = useState(0);
   const [toastMessage, setToastMessage] = useState('');
-  const [confirmLevelUp, setConfirmLevelUp] = useState(null);
-  const [selectedCards, setSelectedCards] = useState([]);
+  const [confirmLevelUp, setConfirmLevelUp] = useState<{ index: number; nextLevel: number; cost: number } | null>(null);
+  const [confirmRepair, setConfirmRepair] = useState<number | null>(null);
+  const [selectedCards, setSelectedCards] = useState<number[]>([]);
   const [fuseCelebration, setFuseCelebration] = useState(false);
 
   const HALVING_INTERVAL = 24 * 60 * 60 * 1000;
-  const DAILY_REWARD_POOL = 100000;
-  const activeUsers = useMemo(() => Math.floor(Math.random() * 51) + 20, [currentHalvingCycle]);
-  const rewardPerUser = DAILY_REWARD_POOL / activeUsers;
-  const halvingMultiplier = useMemo(() => Math.pow(0.5, currentHalvingCycle), [currentHalvingCycle]);
 
   const levelCosts = [0, 0, 2, 4, 6, 8];
   const levelBoostMultipliers = [1.0, 1.0, 1.10, 1.23, 1.35, 1.50];
 
-  const effectiveHashrate = useMemo(() => {
-    const eff = 1 + upgrades.efficiency.level * 0.2;
-    const cool = 1 + upgrades.cooling.level * 0.15;
-    const pow = 1 + upgrades.power.level * 0.25;
-    const baseBoost = hashrate * eff * cool * pow * halvingMultiplier;
+  const activeUsers = useMemo(() => Math.floor(Math.random() * 51) + 20, [currentHalvingCycle]);
+  const dailyPerUser = DAILY_POOL / activeUsers;
+  const perSecondPerUser = dailyPerUser / 86400;
 
-    const totalCardBoost = inventory.reduce((sum, gpu) => {
-      const lvl = gpu.level || 1;
-      const multiplier = levelBoostMultipliers[lvl] || 1.0;
-      return sum + (gpu.boost * multiplier);
-    }, 0);
-
-    return totalCardBoost;
-  }, [hashrate, upgrades, halvingMultiplier, inventory]);
-
+  // Sayfa yüklendiğinde verileri yükle
   useEffect(() => {
-    const data = { balance, unclaimed, hashrate, inventory, totalMined, upgrades, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots };
+    const data = loadGame();
+    setPaidEntry(!!data.paidEntry);
+    setBalance(data.balance || 1000000);
+    setUnclaimed(data.unclaimed || 0);
+    setHashrate(data.hashrate || 1.0);
+    setInventory(data.inventory || []);
+    setTotalMined(data.totalMined || 0);
+    setLastHalvingTime(data.lastHalvingTime || Date.now());
+    setCurrentHalvingCycle(data.currentHalvingCycle || 0);
+    setLastOpenTime(data.lastOpenTime || Date.now());
+    setMaxInventorySlots(data.maxInventorySlots || 5);
+  }, []);
+
+  // Değişikliklerde localStorage'a kaydet
+  useEffect(() => {
+    const data = {
+      balance, unclaimed, hashrate, inventory, totalMined,
+      lastHalvingTime, currentHalvingCycle, lastOpenTime,
+      paidEntry, maxInventorySlots
+    };
     localStorage.setItem('gpu_final_v2', JSON.stringify(data));
-  }, [balance, unclaimed, hashrate, inventory, totalMined, upgrades, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots]);
+  }, [balance, unclaimed, hashrate, inventory, totalMined, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots]);
 
+  // Enerji düşüşü
   useEffect(() => {
-    const timer = setInterval(() => setUnclaimed(p => p + effectiveHashrate * 0.001), 1000);
-    return () => clearInterval(timer);
-  }, [effectiveHashrate]);
+    const interval = setInterval(() => {
+      setInventory(prev => prev.map(gpu => {
+        const now = Date.now();
+        const passed = (now - gpu.lastEnergyUpdate) / TEST_DECAY_INTERVAL;
+        const decay = passed * ENERGY_DECAY_RATE;
+        return { ...gpu, energy: Math.max(0, gpu.energy - decay), lastEnergyUpdate: now };
+      }));
+    }, TEST_DECAY_INTERVAL);
 
+    return () => clearInterval(interval);
+  }, []);
+
+  const effectiveHashrate = useMemo(() => {
+    return inventory.reduce((sum, gpu) => {
+      const effectiveBoost = gpu.energy > 0 ? gpu.boost : 0;
+      const lvl = gpu.level || 1;
+      return sum + effectiveBoost * (levelBoostMultipliers[lvl] || 1);
+    }, 0);
+  }, [inventory]);
+
+  // BIG kazancı
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const ratio = effectiveHashrate / 100;
+      setUnclaimed(p => p + perSecondPerUser * ratio);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [effectiveHashrate, activeUsers]);
+
+  // Offline zaman hesabı
   useEffect(() => {
     const now = Date.now();
     const passed = (now - lastOpenTime) / 1000;
-    if (passed > 1) setUnclaimed(prev => prev + effectiveHashrate * passed * 0.001);
+    if (passed > 1) {
+      const ratio = effectiveHashrate / 100;
+      setUnclaimed(prev => prev + perSecondPerUser * ratio * passed);
+    }
     const halvings = Math.floor((now - lastHalvingTime) / HALVING_INTERVAL);
     if (halvings > 0) {
       setLastHalvingTime(now);
       setCurrentHalvingCycle(prev => prev + halvings);
     }
     setLastOpenTime(now);
-  }, [effectiveHashrate]);
+  }, [effectiveHashrate, activeUsers]);
 
   useEffect(() => {
     if (!connected || !publicKey) return;
@@ -159,13 +206,15 @@ export default function App() {
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, 'confirmed');
 
-      const bronzeMiner = {
+      const bronzeMiner: GPU = {
         name: 'GTX 1660 Super',
         boost: 10,
         color: '#b45309',
         tier: 'BRONZE',
         img: 'https://m.media-amazon.com/images/I/812EJot7pmL.jpg',
         level: 1,
+        energy: 100,
+        lastEnergyUpdate: Date.now(),
       };
 
       setInventory(prev => [...prev, bronzeMiner]);
@@ -237,7 +286,7 @@ export default function App() {
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, 'confirmed');
       const drops = Array.from({ length: count }, getRandomGPU);
-      setInventory(prev => [...prev, ...drops.map(d => ({ ...d, level: 1 }))]);
+      setInventory(prev => [...prev, ...drops.map(d => ({ ...d, level: 1, energy: 100, lastEnergyUpdate: Date.now() }))]);
       setHashrate(h => h + drops.reduce((s, g) => s + g.boost, 0));
       setMultiDrop(drops);
     } catch (err: any) {
@@ -247,12 +296,12 @@ export default function App() {
     }
   };
 
-  const getRandomGPU = () => {
+  const getRandomGPU = (): GPU => {
     const r = Math.random() * 100;
-    if (r > 98) return { name: 'RTX 5090 Liquid', boost: 600, color: '#e5e7eb', tier: 'PLATINUM', img: 'https://preview.redd.it/geforce-rtx-5090-review-megathread-v0-3568lwrnwqee1.jpg?width=3840&format=pjpg&auto=webp&s=fb2c62506ef90f6e3089277f138629e33f379d19' };
-    if (r > 85) return { name: 'RTX 4090 OC', boost: 150, color: '#fbbf24', tier: 'GOLD', img: 'https://www.nvidia.com/content/dam/en-zz/Solutions/geforce/news/geforce-rtx-4090-out-now/geforce-rtx-4090-out-now-ogimage.jpg' };
-    if (r > 60) return { name: 'RTX 3080 Ti', boost: 45, color: '#94a3b8', tier: 'SILVER', img: 'https://i.redd.it/dmd6lf9jdr851.jpg' };
-    return { name: 'GTX 1660 Super', boost: 10, color: '#b45309', tier: 'BRONZE', img: 'https://m.media-amazon.com/images/I/812EJot7pmL.jpg' };
+    if (r > 98) return { name: 'RTX 5090 Liquid', boost: 600, color: '#e5e7eb', tier: 'PLATINUM', img: 'https://preview.redd.it/geforce-rtx-5090-review-megathread-v0-3568lwrnwqee1.jpg?width=3840&format=pjpg&auto=webp&s=fb2c62506ef90f6e3089277f138629e33f379d19', level: 1, energy: 100, lastEnergyUpdate: Date.now() };
+    if (r > 85) return { name: 'RTX 4090 OC', boost: 150, color: '#fbbf24', tier: 'GOLD', img: 'https://www.nvidia.com/content/dam/en-zz/Solutions/geforce/news/geforce-rtx-4090-out-now/geforce-rtx-4090-out-now-ogimage.jpg', level: 1, energy: 100, lastEnergyUpdate: Date.now() };
+    if (r > 60) return { name: 'RTX 3080 Ti', boost: 45, color: '#94a3b8', tier: 'SILVER', img: 'https://i.redd.it/dmd6lf9jdr851.jpg', level: 1, energy: 100, lastEnergyUpdate: Date.now() };
+    return { name: 'GTX 1660 Super', boost: 10, color: '#b45309', tier: 'BRONZE', img: 'https://m.media-amazon.com/images/I/812EJot7pmL.jpg', level: 1, energy: 100, lastEnergyUpdate: Date.now() };
   };
 
   const levelUpCard = (index: number) => {
@@ -317,7 +366,7 @@ export default function App() {
     const newBoost = Math.floor(card1.boost * 2.5);
     const newName = card1.name.replace('1660', '3080').replace('3080', '4090').replace('4090', '5090');
 
-    const newCard = { ...card1, tier: newTier, boost: newBoost, name: newName, level: 1 };
+    const newCard: GPU = { ...card1, tier: newTier, boost: newBoost, name: newName, level: 1, energy: card1.energy, lastEnergyUpdate: card1.lastEnergyUpdate };
 
     const newInventory = inventory.filter((_, i) => i !== i1 && i !== i2);
     newInventory.push(newCard);
@@ -353,6 +402,25 @@ export default function App() {
       setToastMessage('Ödeme hatası: ' + (err.message || err));
       setTimeout(() => setToastMessage(''), 3000);
     }
+  };
+
+  const requestRepair = (index: number) => {
+    if (balance < REPAIR_COST) return setToastMessage('Yeterli BIG yok!');
+    setConfirmRepair(index);
+  };
+
+  const confirmRepairAction = () => {
+    if (confirmRepair === null) return;
+    const index = confirmRepair;
+    setBalance(b => b - REPAIR_COST);
+    setInventory(prev => {
+      const newInv = [...prev];
+      newInv[index] = { ...newInv[index], energy: 100, lastEnergyUpdate: Date.now() };
+      return newInv;
+    });
+    setToastMessage('Kart tamir edildi! (+100 enerji)');
+    setTimeout(() => setToastMessage(''), 3000);
+    setConfirmRepair(null);
   };
 
   const cardStyle = (glow = '#30363d') => ({
@@ -491,18 +559,10 @@ export default function App() {
           animation: 'pulse 12s infinite',
           zIndex: 0,
         }} />
-        <style jsx>{`
-          @keyframes pulse {
-            0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-            50% { transform: translate(-50%, -50%) scale(1.3); opacity: 0.5; }
-            100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-          }
-        `}</style>
       </div>
     );
   }
 
-  // Dashboard (ödeme sonrası kalıcı)
   return (
     <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
       {/* NAV + Resimli bayrak dil seçici */}
@@ -618,7 +678,7 @@ export default function App() {
                 100.000 BIG
               </div>
               <div style={{ fontSize: '12px', color: '#8b949e', marginTop: '6px' }}>
-                Aktif ~{activeUsers} kişi • Kişi başı ~{rewardPerUser.toFixed(2)} BIG
+                Aktif ~{activeUsers} kişi • Kişi başı ~{(DAILY_POOL / activeUsers).toFixed(2)} BIG
               </div>
             </div>
 
@@ -664,15 +724,57 @@ export default function App() {
                     const canLevelUp = currentLevel < 5 && balance >= cost;
                     const currentMultiplier = levelBoostMultipliers[currentLevel] || 1.0;
                     const currentBoost = gpu.boost * currentMultiplier;
+                    const energyPercent = Math.floor(gpu.energy);
+                    const isDead = energyPercent <= 0;
+                    const canRepair = energyPercent <= REPAIR_ENERGY_THRESHOLD && balance >= REPAIR_COST;
 
                     return (
                       <div key={index} style={{ background: '#161b22', padding: '8px', borderRadius: '8px', borderLeft: `3px solid ${gpu.color}` }}>
                         <div style={{ fontSize: '9px', color: gpu.color, fontWeight: 'bold' }}>{gpu.tier}</div>
                         <div style={{ fontSize: '11px', fontWeight: 'bold', margin: '3px 0' }}>{gpu.name}</div>
                         <img src={gpu.img} alt={gpu.name} style={{ width: '100%', height: '70px', objectFit: 'contain', borderRadius: '6px' }} />
-                        <div style={{ color: '#56d364', fontSize: '11px', marginTop: '3px' }}>
-                          +{currentBoost.toFixed(1)} GH/s ({t('level')} {currentLevel})
+                        <div style={{ color: isDead ? '#ff3366' : '#56d364', fontSize: '11px', marginTop: '3px' }}>
+                          +{isDead ? 0 : currentBoost.toFixed(1)} GH/s ({t('level')} {currentLevel})
                         </div>
+
+                        {/* Enerji Barı */}
+                        <div style={{
+                          background: '#333',
+                          height: '8px',
+                          borderRadius: '4px',
+                          marginTop: '6px',
+                          overflow: 'hidden',
+                        }}>
+                          <div style={{
+                            background: energyPercent > 50 ? '#00cc66' : energyPercent > 20 ? '#ffaa00' : '#ff3366',
+                            width: `${energyPercent}%`,
+                            height: '100%',
+                            transition: 'width 0.5s',
+                          }} />
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#888', marginTop: '4px' }}>
+                          Enerji: {energyPercent}%
+                        </div>
+
+                        {/* Tamir Butonu */}
+                        <button
+                          onClick={() => requestRepair(index)}
+                          disabled={!canRepair}
+                          style={{
+                            background: canRepair ? '#00cc66' : '#444',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            marginTop: '8px',
+                            fontSize: '11px',
+                            cursor: canRepair ? 'pointer' : 'not-allowed',
+                            opacity: canRepair ? 1 : 0.5,
+                            width: '100%',
+                          }}
+                        >
+                          Tamir ({REPAIR_COST} BIG)
+                        </button>
 
                         {currentLevel < 5 ? (
                           <button
@@ -698,30 +800,17 @@ export default function App() {
         {currentScreen === 'upgrades' && (
           <div style={cardStyle('#30363d')}>
             <h2 style={{ marginBottom: '28px', textAlign: 'center', fontSize: '24px' }}>{t('upgrades')}</h2>
-
             {/* Slot Satın Alma Bölümü */}
             <div style={{ marginBottom: '30px' }}>
               <h3 style={{ color: '#58a6ff', marginBottom: '12px' }}>{t('slot_title')}</h3>
               <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button 
-                  onClick={() => buyInventorySlot(5, 0.1)}
-                  disabled={!connected}
-                  style={packBtn('#21262d')}
-                >
+                <button onClick={() => buyInventorySlot(5, 0.1)} disabled={!connected} style={packBtn('#21262d')}>
                   {t('slot_5')}
                 </button>
-                <button 
-                  onClick={() => buyInventorySlot(10, 0.3)}
-                  disabled={!connected}
-                  style={packBtn('#238636')}
-                >
+                <button onClick={() => buyInventorySlot(10, 0.3)} disabled={!connected} style={packBtn('#238636')}>
                   {t('slot_10')}
                 </button>
-                <button 
-                  onClick={() => buyInventorySlot(15, 0.5)}
-                  disabled={!connected}
-                  style={packBtn('#8957e5')}
-                >
+                <button onClick={() => buyInventorySlot(15, 0.5)} disabled={!connected} style={packBtn('#8957e5')}>
                   {t('slot_15')}
                 </button>
               </div>
@@ -744,18 +833,19 @@ export default function App() {
                     const isMaxTier = gpu.tier === 'PLATINUM';
 
                     return (
-                      <div 
-                        key={index} 
-                        style={{ 
-                          background: '#161b22', 
-                          padding: '10px', 
-                          borderRadius: '8px', 
+                      <div
+                        key={index}
+                        style={{
+                          background: '#161b22',
+                          padding: '10px',
+                          borderRadius: '8px',
                           borderLeft: `3px solid ${gpu.color}`,
                           border: isSelected ? '3px solid #00ffaa' : '1px solid #444',
                           position: 'relative',
-                          cursor: isMaxTier ? 'default' : 'pointer',
+                          cursor: isMaxTier ? 'not-allowed' : 'pointer',
                           opacity: isMaxTier ? 0.7 : 1,
-                          boxShadow: isSelected ? '0 0 20px #00ffaa80' : 'none'
+                          boxShadow: isSelected ? '0 0 20px #00ffaa80' : 'none',
+                          transition: 'all 0.2s'
                         }}
                         onClick={() => !isMaxTier && toggleCardSelection(index)}
                       >
@@ -765,6 +855,33 @@ export default function App() {
                         <div style={{ color: '#56d364', fontSize: '12px', marginTop: '4px' }}>
                           +{gpu.boost} GH/s ({t('level')} {gpu.level || 1})
                         </div>
+
+                        {/* GEÇİCİ KART SİLME BUTONU */}
+                        <button disabled={true}
+                          onClick={(e) => {
+                            e.stopPropagation(); // Kart seçilmesini engelle
+                            if (window.confirm("Bu kartı silmek istiyor musun?")) {
+                              const newInventory = inventory.filter((_, i) => i !== index);
+                              setInventory(newInventory);
+                              setHashrate(prev => prev - gpu.boost);
+                              setToastMessage("Kart silindi!");
+                              setTimeout(() => setToastMessage(''), 3000);
+                            }
+                          }}
+                          style={{
+                            background: '#ff3366',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            marginTop: '8px',
+                            fontSize: '11px',
+                            cursor: 'pointer',
+                            width: '100%'
+                          }}
+                        >
+                          Kartı Sil
+                        </button>
 
                         {isMaxTier && (
                           <div style={{ marginTop: '8px', fontSize: '11px', color: '#ffaa00' }}>{t('max_tier')}</div>
@@ -778,15 +895,16 @@ export default function App() {
               {selectedCards.length === 2 && (
                 <button 
                   onClick={fuseCards}
-                  style={{ 
-                    marginTop: '20px', 
-                    background: '#ffaa00', 
-                    color: '#000', 
-                    padding: '12px 30px', 
+                  style={{
+                    marginTop: '20px',
+                    background: '#ffaa00',
+                    color: '#000',
+                    padding: '12px 30px',
                     borderRadius: '10px',
                     fontWeight: 'bold',
                     fontSize: '15px',
-                    width: '100%'
+                    width: '100%',
+                    cursor: 'pointer'
                   }}
                 >
                   {t('merge')} (10 BIG)
@@ -852,10 +970,10 @@ export default function App() {
           transform: 'translate(-50%, -50%)',
           background: 'rgba(0, 0, 0, 0.85)',
           color: '#fff',
-          padding: '16px 32px',
+          padding: '14px 28px',
           borderRadius: '12px',
           boxShadow: '0 0 20px rgba(0, 0, 0, 0.8)',
-          fontSize: '16px',
+          fontSize: '14px',
           fontWeight: 'bold',
           zIndex: 1000,
           pointerEvents: 'none',
@@ -867,7 +985,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Onay Kutusu */}
+      {/* Onay Kutusu (Level Up) */}
       {confirmLevelUp && (
         <div style={{
           position: 'fixed',
@@ -921,6 +1039,60 @@ export default function App() {
         </div>
       )}
 
+      {/* Onay Kutusu (Tamir) */}
+      {confirmRepair !== null && (
+        <div style={{
+          position: 'fixed',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          background: 'rgba(0, 0, 0, 0.9)',
+          color: '#fff',
+          padding: '24px',
+          borderRadius: '12px',
+          boxShadow: '0 0 30px rgba(0, 0, 0, 0.8)',
+          zIndex: 2000,
+          textAlign: 'center',
+          minWidth: '300px',
+        }}>
+          <h3>Kartı Tamir Et</h3>
+          <p>
+            Kartı 10 BIG karşılığında tamir etmek istiyor musun?<br/>
+            (Enerji %100 olur)
+          </p>
+          <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
+            <button
+              onClick={confirmRepairAction}
+              style={{
+                background: '#00cc66',
+                color: '#000',
+                padding: '10px 24px',
+                borderRadius: '8px',
+                border: 'none',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+              }}
+            >
+              Evet, Tamir Et
+            </button>
+            <button
+              onClick={() => setConfirmRepair(null)}
+              style={{
+                background: '#444',
+                color: '#fff',
+                padding: '10px 24px',
+                borderRadius: '8px',
+                border: 'none',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+              }}
+            >
+              İptal
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Havai Fişek Kutlaması */}
       {fuseCelebration && (
         <div style={{
@@ -938,7 +1110,7 @@ export default function App() {
             top: '50%',
             left: '50%',
             transform: 'translate(-50%, -50%)',
-            fontSize: '60px',
+            fontSize: '50px',
             color: '#ffaa00',
             animation: 'celebrate 3s ease-out forwards',
           }}>
@@ -946,14 +1118,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      <style jsx>{`
-        @keyframes celebrate {
-          0% { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }
-          50% { opacity: 1; transform: translate(-50%, -50%) scale(1.2); }
-          100% { opacity: 0; transform: translate(-50%, -50%) scale(1.5); }
-        }
-      `}</style>
     </div>
   );
 }
