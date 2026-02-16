@@ -4,7 +4,7 @@ import { PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana
 import { getAssociatedTokenAddressSync, createTransferInstruction, createMintToInstruction } from '@solana/spl-token';
 import { useTranslation } from 'react-i18next';
 
-// WalletMultiButton'ı lazy yükle
+// WalletMultiButton lazy load
 const DynamicWalletMultiButton = React.lazy(() =>
   import('@solana/wallet-adapter-react-ui').then(mod => ({ default: mod.WalletMultiButton }))
 );
@@ -26,7 +26,7 @@ export default function App() {
   const { connection } = useConnection();
 
   if (!ready) {
-    return <div style={{ minHeight: '100vh', background: '#010409', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Yükleniyor...</div>;
+    return <div style={{ minHeight: '100vh', background: '#010409', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading...</div>;
   }
 
   const BIG_MINT = new PublicKey("Dqog4vojU8849bzZUQPbLRVM2G9ygchCSKQpvCGABKiJ");
@@ -34,12 +34,18 @@ export default function App() {
   const DEV_WALLET = new PublicKey("5tHhsG72Xz45STBxuna2ahbLBshv87ErKxEZT5YEyzng");
 
   const ENTRY_FEE_LAMPORTS = 0.1 * LAMPORTS_PER_SOL;
-
   const ENERGY_DECAY_RATE = 10;
   const REPAIR_COST = 10;
   const TEST_DECAY_INTERVAL = 360000;
   const REPAIR_ENERGY_THRESHOLD = 20;
   const DAILY_POOL = 100000;
+  const MAX_SLOTS = 35;
+
+  // Sesler (şimdilik external – istersen yerel yaparız)
+  const levelUpSound = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-coin-win-notification-1939.mp3');
+  levelUpSound.volume = 0.6;
+  const packOpenSound = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-magical-coin-win-1938.mp3');
+  packOpenSound.volume = 0.5;
 
   const loadGame = () => {
     const saved = localStorage.getItem('gpu_final_v2');
@@ -48,6 +54,7 @@ export default function App() {
         const parsed = JSON.parse(saved);
         parsed.paidEntry = parsed.paidEntry === true;
         parsed.maxInventorySlots = Number(parsed.maxInventorySlots) || 5;
+        parsed.purchasedSlots = parsed.purchasedSlots || { five: false, ten: false, fifteen: false };
         parsed.inventory = parsed.inventory?.map((g: any) => ({
           ...g,
           energy: g.energy ?? 100,
@@ -55,7 +62,7 @@ export default function App() {
         })) || [];
         return parsed;
       } catch (e) {
-        console.error('LocalStorage parse hatası:', e);
+        console.error('LocalStorage parse error:', e);
         localStorage.removeItem('gpu_final_v2');
       }
     }
@@ -71,6 +78,7 @@ export default function App() {
       lastOpenTime: Date.now(),
       paidEntry: false,
       maxInventorySlots: 5,
+      purchasedSlots: { five: false, ten: false, fifteen: false }
     };
   };
 
@@ -96,9 +104,9 @@ export default function App() {
   const [confirmRepair, setConfirmRepair] = useState<number | null>(null);
   const [selectedCards, setSelectedCards] = useState<number[]>([]);
   const [fuseCelebration, setFuseCelebration] = useState(false);
+  const [purchasedSlots, setPurchasedSlots] = useState(initialData.purchasedSlots);
 
   const HALVING_INTERVAL = 24 * 60 * 60 * 1000;
-
   const levelCosts = [0, 0, 2, 4, 6, 8];
   const levelBoostMultipliers = [1.0, 1.0, 1.10, 1.23, 1.35, 1.50];
 
@@ -119,17 +127,18 @@ export default function App() {
     setCurrentHalvingCycle(data.currentHalvingCycle || 0);
     setLastOpenTime(data.lastOpenTime || Date.now());
     setMaxInventorySlots(data.maxInventorySlots || 5);
+    setPurchasedSlots(data.purchasedSlots || { five: false, ten: false, fifteen: false });
   }, []);
 
-  // Değişikliklerde localStorage'a kaydet
+  // Değişiklikleri localStorage'a kaydet
   useEffect(() => {
     const data = {
       balance, unclaimed, hashrate, inventory, totalMined,
       lastHalvingTime, currentHalvingCycle, lastOpenTime,
-      paidEntry, maxInventorySlots
+      paidEntry, maxInventorySlots, purchasedSlots
     };
     localStorage.setItem('gpu_final_v2', JSON.stringify(data));
-  }, [balance, unclaimed, hashrate, inventory, totalMined, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots]);
+  }, [balance, unclaimed, hashrate, inventory, totalMined, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots, purchasedSlots]);
 
   // Enerji düşüşü
   useEffect(() => {
@@ -141,19 +150,19 @@ export default function App() {
         return { ...gpu, energy: Math.max(0, gpu.energy - decay), lastEnergyUpdate: now };
       }));
     }, TEST_DECAY_INTERVAL);
-
     return () => clearInterval(interval);
   }, []);
 
   const effectiveHashrate = useMemo(() => {
     return inventory.reduce((sum, gpu) => {
-      const effectiveBoost = gpu.energy > 0 ? gpu.boost : 0;
+      let effectiveBoost = gpu.boost;
+      if (gpu.energy <= 0) effectiveBoost *= 0.2;
       const lvl = gpu.level || 1;
       return sum + effectiveBoost * (levelBoostMultipliers[lvl] || 1);
     }, 0);
   }, [inventory]);
 
-  // BIG kazancı
+  // BIG kazancı (her saniye)
   useEffect(() => {
     const timer = setInterval(() => {
       const ratio = effectiveHashrate / 100;
@@ -162,7 +171,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [effectiveHashrate, activeUsers]);
 
-  // Offline zaman hesabı
+  // Offline kazanç hesabı
   useEffect(() => {
     const now = Date.now();
     const passed = (now - lastOpenTime) / 1000;
@@ -178,6 +187,7 @@ export default function App() {
     setLastOpenTime(now);
   }, [effectiveHashrate, activeUsers]);
 
+  // On-chain BIG bakiyesi
   useEffect(() => {
     if (!connected || !publicKey) return;
     const fetch = async () => {
@@ -191,6 +201,14 @@ export default function App() {
     const int = setInterval(fetch, 3000);
     return () => clearInterval(int);
   }, [connected, publicKey]);
+
+  // Toast timeout
+  useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => setToastMessage(''), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastMessage]);
 
   const payEntryFee = async () => {
     if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
@@ -222,20 +240,17 @@ export default function App() {
       setPaidEntry(true);
       setMaxInventorySlots(5);
 
+      setToastMessage(t('bonus_card_added'));
       setTimeout(() => setCurrentScreen('main'), 500);
-
-      setToastMessage(t('bonus'));
-      setTimeout(() => setToastMessage(''), 5000);
     } catch (err: any) {
-      setToastMessage('Ödeme hatası: ' + (err.message || err));
-      setTimeout(() => setToastMessage(''), 5000);
+      setToastMessage(`Payment error: ${err.message || 'Unknown error'}`);
     }
   };
 
   const claimUnclaimed = async () => {
-    if (!connected || !publicKey) return alert(t('connect_wallet'));
-    if (unclaimed < 0.01) return alert(t('not_enough_big'));
-    
+    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
+    if (unclaimed < 0.01) return setToastMessage(t('not_enough_big'));
+
     try {
       const feeTx = new Transaction().add(
         SystemProgram.transfer({
@@ -254,43 +269,45 @@ export default function App() {
       const mintSig = await sendTransaction(mintTx, connection);
       await connection.confirmTransaction(mintSig, 'confirmed');
 
-      alert(`${t('claim_success')} ${unclaimed.toFixed(4)} BIG! (${t('claim_fee')})`);
+      setToastMessage(t('claim_success', { amount: unclaimed.toFixed(4) }));
       setBalance(b => b + unclaimed);
       setTotalMined(t => t + unclaimed);
       setUnclaimed(0);
     } catch (err: any) {
-      alert('Claim hatası: ' + (err.message || err));
+      setToastMessage(`Claim error: ${err.message || 'Unknown error'}`);
     }
   };
 
   const openPacks = async (count: number) => {
-    if (inventory.length + count > maxInventorySlots) {
-      return setToastMessage(t('inventory_full', { max: maxInventorySlots }));
+    const currentSlots = inventory.length;
+    const maxAllowed = Math.min(MAX_SLOTS, maxInventorySlots);
+    if (currentSlots + count > maxAllowed) {
+      return setToastMessage(t('inventory_full', { max: MAX_SLOTS }));
     }
-    if (!connected || !publicKey) return alert(t('connect_wallet'));
+    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
     const price = count === 1 ? 1 : count === 5 ? 5 : 10;
-    if (onChainBalance < price) return alert(t('not_enough_big', { price }));
+    if (onChainBalance < price) return setToastMessage(t('not_enough_big'));
+
     setIsOpening(true);
     setMultiDrop(null);
     try {
       const fromAta = getAssociatedTokenAddressSync(BIG_MINT, publicKey);
       const toAta = YOUR_ATA;
       const tx = new Transaction().add(
-        createTransferInstruction(
-          fromAta,
-          toAta,
-          publicKey,
-          BigInt(price * 1_000_000_000)
-        )
+        createTransferInstruction(fromAta, toAta, publicKey, BigInt(price * 1_000_000_000))
       );
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, 'confirmed');
+
       const drops = Array.from({ length: count }, getRandomGPU);
       setInventory(prev => [...prev, ...drops.map(d => ({ ...d, level: 1, energy: 100, lastEnergyUpdate: Date.now() }))]);
       setHashrate(h => h + drops.reduce((s, g) => s + g.boost, 0));
       setMultiDrop(drops);
+
+      packOpenSound.currentTime = 0;
+      packOpenSound.play().catch(() => {});
     } catch (err: any) {
-      alert('Hata: ' + (err.message || err));
+      setToastMessage(`Error: ${err.message || 'Unknown error'}`);
     } finally {
       setIsOpening(false);
     }
@@ -310,7 +327,7 @@ export default function App() {
 
     const nextLevel = (card.level || 1) + 1;
     const cost = levelCosts[nextLevel];
-    if (balance < cost) return setToastMessage(t('not_enough_big', { price: cost }));
+    if (balance < cost) return setToastMessage(t('not_enough_big'));
 
     setConfirmLevelUp({ index, nextLevel, cost });
   };
@@ -324,21 +341,18 @@ export default function App() {
     newInventory[index] = { ...newInventory[index], level: nextLevel };
     setInventory(newInventory);
 
-    setToastMessage(t('level_up_success', { level: nextLevel, boost: ((levelBoostMultipliers[nextLevel] - 1) * 100).toFixed(0) }));
-    setTimeout(() => setToastMessage(''), 3000);
+    const boostGain = ((levelBoostMultipliers[nextLevel] - 1) * 100).toFixed(0);
+    setToastMessage(t('level_up_success', { level: nextLevel, boost: boostGain }));
 
-    const audio = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-coin-win-notification-1939.mp3');
-    audio.volume = 0.4;
-    audio.play().catch(e => console.log('Ses çalma hatası:', e));
+    levelUpSound.currentTime = 0;
+    levelUpSound.play().catch(() => {});
 
     setConfirmLevelUp(null);
   };
 
   const toggleCardSelection = (index: number) => {
     setSelectedCards(prev => {
-      if (prev.includes(index)) {
-        return prev.filter(i => i !== index);
-      }
+      if (prev.includes(index)) return prev.filter(i => i !== index);
       if (prev.length >= 2) {
         setToastMessage(t('select_two'));
         return prev;
@@ -349,7 +363,6 @@ export default function App() {
 
   const fuseCards = () => {
     if (selectedCards.length !== 2) return setToastMessage(t('select_two'));
-    if (balance < 10) return setToastMessage(t('not_enough_big', { price: 10 }));
 
     const [i1, i2] = selectedCards.sort((a, b) => a - b);
     const card1 = inventory[i1];
@@ -357,6 +370,8 @@ export default function App() {
 
     if (card1.name !== card2.name) return setToastMessage(t('same_card'));
     if (card1.tier === 'PLATINUM') return setToastMessage(t('max_tier'));
+
+    if (balance < 10) return setToastMessage(t('not_enough_big'));
 
     setBalance(b => b - 10);
 
@@ -375,15 +390,15 @@ export default function App() {
     setSelectedCards([]);
 
     setToastMessage(t('merge_success'));
-    setTimeout(() => setToastMessage(''), 3000);
-
     setFuseCelebration(true);
     setTimeout(() => setFuseCelebration(false), 3000);
   };
 
-  const buyInventorySlot = async (slotsToAdd: number, solAmount: number) => {
-    if (!connected || !publicKey) return setToastMessage(t('connect_slot'));
-    
+  const buyInventorySlot = async (slotsToAdd: number, solAmount: number, type: 'five' | 'ten' | 'fifteen') => {
+    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
+    if (purchasedSlots[type]) return setToastMessage(t('already_purchased'));
+    if (maxInventorySlots + slotsToAdd > MAX_SLOTS) return setToastMessage(t('max_slots_reached', { max: MAX_SLOTS }));
+
     try {
       const tx = new Transaction().add(
         SystemProgram.transfer({
@@ -395,17 +410,16 @@ export default function App() {
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, 'confirmed');
 
-      setMaxInventorySlots(prev => prev + slotsToAdd);
-      setToastMessage(t('slot_success', { slots: slotsToAdd, newLimit: maxInventorySlots + slotsToAdd }));
-      setTimeout(() => setToastMessage(''), 3000);
+      setMaxInventorySlots(prev => Math.min(MAX_SLOTS, prev + slotsToAdd));
+      setPurchasedSlots(prev => ({ ...prev, [type]: true }));
+      setToastMessage(t('slots_added', { added: slotsToAdd, total: maxInventorySlots + slotsToAdd }));
     } catch (err: any) {
-      setToastMessage('Ödeme hatası: ' + (err.message || err));
-      setTimeout(() => setToastMessage(''), 3000);
+      setToastMessage(`Payment error: ${err.message || 'Unknown error'}`);
     }
   };
 
   const requestRepair = (index: number) => {
-    if (balance < REPAIR_COST) return setToastMessage('Yeterli BIG yok!');
+    if (balance < REPAIR_COST) return setToastMessage(t('not_enough_big'));
     setConfirmRepair(index);
   };
 
@@ -418,8 +432,7 @@ export default function App() {
       newInv[index] = { ...newInv[index], energy: 100, lastEnergyUpdate: Date.now() };
       return newInv;
     });
-    setToastMessage('Kart tamir edildi! (+100 enerji)');
-    setTimeout(() => setToastMessage(''), 3000);
+    setToastMessage(t('repair_success'));
     setConfirmRepair(null);
   };
 
@@ -466,7 +479,7 @@ export default function App() {
     cursor: canLevelUp ? 'pointer' : 'not-allowed',
   });
 
-  // Giriş ekranı (0.1 SOL ücret)
+  // Entry screen (0.1 SOL fee)
   if (!paidEntry) {
     return (
       <div style={{
@@ -479,16 +492,7 @@ export default function App() {
         position: 'relative',
         overflow: 'hidden',
       }}>
-        <div style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          background: 'rgba(1, 4, 9, 0.88)',
-          zIndex: 1,
-        }} />
-
+        <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(1, 4, 9, 0.88)', zIndex: 1 }} />
         <div style={{
           background: 'rgba(22, 27, 34, 0.97)',
           borderRadius: '24px',
@@ -503,23 +507,10 @@ export default function App() {
             BIGHASH
           </h1>
           <p style={{ fontSize: '16px', marginBottom: '25px', color: '#e0e0e0', lineHeight: '1.5' }}>
-            {t('entry_fee')}<br/>
-            {t('bonus')}
+            Entry Fee: 0.1 SOL<br/>
+            Bonus: GTX 1660 Super card + 5 slots!
           </p>
-          <Suspense fallback={
-            <button style={{
-              background: '#444',
-              color: '#888',
-              padding: '16px 60px',
-              fontSize: '18px',
-              fontWeight: 'bold',
-              borderRadius: '12px',
-              border: 'none',
-              cursor: 'not-allowed',
-            }}>
-              Cüzdan Yükleniyor...
-            </button>
-          }>
+          <Suspense fallback={<button style={{ background: '#444', color: '#888', padding: '16px 60px', fontSize: '18px', fontWeight: 'bold', borderRadius: '12px', border: 'none', cursor: 'not-allowed' }}>Loading Wallet...</button>}>
             <DynamicWalletMultiButton />
           </Suspense>
           {connected && (
@@ -538,7 +529,7 @@ export default function App() {
                 boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
               }}
             >
-              0.1 SOL Öde ve Giriş Yap
+              Pay 0.1 SOL & Enter
             </button>
           )}
           {!connected && (
@@ -547,142 +538,78 @@ export default function App() {
             </p>
           )}
         </div>
-
-        <div style={{
-          position: 'absolute',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: '700px',
-          height: '700px',
-          background: 'radial-gradient(circle, rgba(88,166,255,0.25) 0%, transparent 70%)',
-          animation: 'pulse 12s infinite',
-          zIndex: 0,
-        }} />
       </div>
     );
   }
 
   return (
     <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
-      {/* NAV + Resimli bayrak dil seçici */}
+      {/* NAV + Flags + Wallet */}
       <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          <button onClick={() => setCurrentScreen('main')} style={navBtn(currentScreen === 'main')}>{t('dashboard')}</button>
-          <button onClick={() => setCurrentScreen('upgrades')} style={navBtn(currentScreen === 'upgrades')}>{t('upgrades')}</button>
-          <button onClick={() => setCurrentScreen('market')} style={navBtn(currentScreen === 'market')}>{t('market')}</button>
+          <button onClick={() => setCurrentScreen('main')} style={navBtn(currentScreen === 'main')}>Dashboard</button>
+          <button onClick={() => setCurrentScreen('upgrades')} style={navBtn(currentScreen === 'upgrades')}>Upgrades</button>
+          <button onClick={() => setCurrentScreen('market')} style={navBtn(currentScreen === 'market')}>Market</button>
 
-          {/* Resimli bayrak dil seçici */}
+          {/* Flags – English first */}
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <img
-              src="https://flagcdn.com/24x18/tr.png"
-              alt="Türkçe"
-              title="Türkçe"
-              onClick={() => i18n.changeLanguage('tr')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'tr' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'tr' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'tr' ? '0 0 6px #58a6ff' : 'none',
-              }}
-            />
             <img
               src="https://flagcdn.com/24x18/gb.png"
               alt="English"
               title="English"
               onClick={() => i18n.changeLanguage('en')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'en' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'en' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'en' ? '0 0 6px #58a6ff' : 'none',
-              }}
+              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'en' ? 1 : 0.5, transform: i18n.language === 'en' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'en' ? '0 0 6px #58a6ff' : 'none' }}
+            />
+            <img
+              src="https://flagcdn.com/24x18/tr.png"
+              alt="Türkçe"
+              title="Türkçe"
+              onClick={() => i18n.changeLanguage('tr')}
+              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'tr' ? 1 : 0.5, transform: i18n.language === 'tr' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'tr' ? '0 0 6px #58a6ff' : 'none' }}
             />
             <img
               src="https://flagcdn.com/24x18/es.png"
               alt="Español"
               title="Español"
               onClick={() => i18n.changeLanguage('es')}
-              style={{
-                width: '24px',
-                height: '18px',
-                borderRadius: '3px',
-                cursor: 'pointer',
-                opacity: i18n.language === 'es' ? 1 : 0.5,
-                transition: 'opacity 0.3s, transform 0.2s',
-                transform: i18n.language === 'es' ? 'scale(1.2)' : 'scale(1)',
-                boxShadow: i18n.language === 'es' ? '0 0 6px #58a6ff' : 'none',
-              }}
+              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'es' ? 1 : 0.5, transform: i18n.language === 'es' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'es' ? '0 0 6px #58a6ff' : 'none' }}
             />
           </div>
 
-          {/* Phantom cüzdan butonu */}
-          <Suspense fallback={
-            <button style={{
-              background: '#444',
-              color: '#888',
-              padding: '6px 14px',
-              borderRadius: '6px',
-              border: 'none',
-              cursor: 'not-allowed',
-              fontWeight: 'bold',
-              fontSize: '12px',
-            }}>
-              Cüzdan Yükleniyor...
-            </button>
-          }>
+          <Suspense fallback={<button style={{ background: '#444', color: '#888', padding: '6px 14px', borderRadius: '6px', border: 'none', cursor: 'not-allowed' }}>Loading...</button>}>
             <DynamicWalletMultiButton />
           </Suspense>
         </div>
       </div>
 
-      {/* Ekranlar */}
+      {/* Screens */}
       <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
         {currentScreen === 'main' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* Üst Kartlar */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
               <div style={cardStyle('#facc15')}>
-                <div style={{ fontSize: '12px', color: '#8b949e' }}>{t('balance')}</div>
-                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#facc15' }}>
-                  {balance.toLocaleString()} BIG
-                </div>
+                <div style={{ fontSize: '12px', color: '#8b949e' }}>BALANCE</div>
+                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#facc15' }}>{balance.toLocaleString()} BIG</div>
               </div>
               <div style={cardStyle('#8957e5')}>
-                <div style={{ fontSize: '12px', color: '#8b949e' }}>{t('hashrate')}</div>
-                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#8957e5' }}>
-                  {effectiveHashrate.toFixed(1)} GH/s
-                </div>
+                <div style={{ fontSize: '12px', color: '#8b949e' }}>HASH RATE</div>
+                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#8957e5' }}>{effectiveHashrate.toFixed(1)} GH/s</div>
               </div>
               <div style={cardStyle('#56d364')}>
-                <div style={{ fontSize: '12px', color: '#8b949e' }}>{t('total_mined')}</div>
-                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#56d364' }}>
-                  {totalMined.toFixed(2)} BIG
-                </div>
+                <div style={{ fontSize: '12px', color: '#8b949e' }}>TOTAL MINED</div>
+                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#56d364' }}>{totalMined.toFixed(2)} BIG</div>
               </div>
             </div>
 
-            {/* Daily Pool */}
             <div style={cardStyle('#a855f7')}>
-              <div style={{ fontSize: '13px', color: '#8b949e' }}>{t('daily_pool')}</div>
-              <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#a855f7' }}>
-                100.000 BIG
-              </div>
+              <div style={{ fontSize: '13px', color: '#8b949e' }}>DAILY POOL</div>
+              <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#a855f7' }}>100,000 BIG</div>
               <div style={{ fontSize: '12px', color: '#8b949e', marginTop: '6px' }}>
-                Aktif ~{activeUsers} kişi • Kişi başı ~{(DAILY_POOL / activeUsers).toFixed(2)} BIG
+                Active ~{activeUsers} users • Per user ~{(DAILY_POOL / activeUsers).toFixed(2)} BIG
               </div>
             </div>
 
-            {/* CLAIM */}
             <div style={{ ...cardStyle('#ff3366'), padding: '20px', textAlign: 'center' }}>
               <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#ff3366', marginBottom: '12px' }}>
                 {unclaimed.toFixed(4)} BIG
@@ -701,20 +628,16 @@ export default function App() {
                   boxShadow: '0 0 20px #ff336680',
                 }}
               >
-                {t('claim')} ({t('claim_fee')})
+                CLAIM TO WALLET (0.001 SOL fee)
               </button>
             </div>
 
-            {/* GPU Koleksiyonu */}
             <div style={cardStyle('#30363d')}>
               <h2 style={{ marginBottom: '14px', textAlign: 'center', fontSize: '18px' }}>
-                {t('my_cards')} ({inventory.length}/{maxInventorySlots})
+                MY GPU CARDS ({inventory.length}/{Math.min(MAX_SLOTS, maxInventorySlots)})
               </h2>
-
               {inventory.length === 0 ? (
-                <p style={{ textAlign: 'center', color: '#8b949e', fontSize: '13px' }}>
-                  {t('no_cards')}
-                </p>
+                <p style={{ textAlign: 'center', color: '#8b949e', fontSize: '13px' }}>No cards yet!</p>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px' }}>
                   {inventory.map((gpu, index) => {
@@ -734,29 +657,14 @@ export default function App() {
                         <div style={{ fontSize: '11px', fontWeight: 'bold', margin: '3px 0' }}>{gpu.name}</div>
                         <img src={gpu.img} alt={gpu.name} style={{ width: '100%', height: '70px', objectFit: 'contain', borderRadius: '6px' }} />
                         <div style={{ color: isDead ? '#ff3366' : '#56d364', fontSize: '11px', marginTop: '3px' }}>
-                          +{isDead ? 0 : currentBoost.toFixed(1)} GH/s ({t('level')} {currentLevel})
+                          +{isDead ? 0 : currentBoost.toFixed(1)} GH/s (level {currentLevel})
                         </div>
-
-                        {/* Enerji Barı */}
-                        <div style={{
-                          background: '#333',
-                          height: '8px',
-                          borderRadius: '4px',
-                          marginTop: '6px',
-                          overflow: 'hidden',
-                        }}>
-                          <div style={{
-                            background: energyPercent > 50 ? '#00cc66' : energyPercent > 20 ? '#ffaa00' : '#ff3366',
-                            width: `${energyPercent}%`,
-                            height: '100%',
-                            transition: 'width 0.5s',
-                          }} />
+                        <div style={{ background: '#333', height: '8px', borderRadius: '4px', marginTop: '6px', overflow: 'hidden' }}>
+                          <div style={{ background: energyPercent > 50 ? '#00cc66' : energyPercent > 20 ? '#ffaa00' : '#ff3366', width: `${energyPercent}%`, height: '100%', transition: 'width 0.5s' }} />
                         </div>
                         <div style={{ fontSize: '10px', color: '#888', marginTop: '4px' }}>
-                          Enerji: {energyPercent}%
+                          Energy: {energyPercent}%
                         </div>
-
-                        {/* Tamir Butonu */}
                         <button
                           onClick={() => requestRepair(index)}
                           disabled={!canRepair}
@@ -773,20 +681,18 @@ export default function App() {
                             width: '100%',
                           }}
                         >
-                          Tamir ({REPAIR_COST} BIG)
+                          Repair ({REPAIR_COST} BIG)
                         </button>
-
                         {currentLevel < 5 ? (
                           <button
                             onClick={() => levelUpCard(index)}
                             disabled={!canLevelUp}
-                            title={`Maliyet: ${cost} BIG`}
                             style={levelBtnStyle(canLevelUp)}
                           >
-                            {t('level_up', { next: nextLevel, cost })}
+                            Level {nextLevel} ({cost} BIG)
                           </button>
                         ) : (
-                          <div style={{ marginTop: '6px', fontSize: '10px', color: '#888' }}>{t('max_level')}</div>
+                          <div style={{ marginTop: '6px', fontSize: '10px', color: '#888' }}>Max Level</div>
                         )}
                       </div>
                     );
@@ -797,41 +703,36 @@ export default function App() {
           </div>
         )}
 
+        {/* Upgrades ekranı İngilizce */}
         {currentScreen === 'upgrades' && (
           <div style={cardStyle('#30363d')}>
-            <h2 style={{ marginBottom: '28px', textAlign: 'center', fontSize: '24px' }}>{t('upgrades')}</h2>
-            {/* Slot Satın Alma Bölümü */}
+            <h2 style={{ marginBottom: '28px', textAlign: 'center', fontSize: '24px' }}>Upgrades</h2>
+
             <div style={{ marginBottom: '30px' }}>
-              <h3 style={{ color: '#58a6ff', marginBottom: '12px' }}>{t('slot_title')}</h3>
+              <h3 style={{ color: '#58a6ff', marginBottom: '12px' }}>Buy Inventory Slots (SOL)</h3>
               <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button onClick={() => buyInventorySlot(5, 0.1)} disabled={!connected} style={packBtn('#21262d')}>
-                  {t('slot_5')}
+                <button onClick={() => buyInventorySlot(5, 0.1, 'five')} disabled={!connected || purchasedSlots.five || maxInventorySlots >= MAX_SLOTS} style={{ ...packBtn('#21262d'), opacity: purchasedSlots.five || maxInventorySlots >= MAX_SLOTS ? 0.5 : 1, cursor: purchasedSlots.five || maxInventorySlots >= MAX_SLOTS ? 'not-allowed' : 'pointer' }}>
+                  +5 Slots (0.1 SOL) {purchasedSlots.five && '(Purchased)'}
                 </button>
-                <button onClick={() => buyInventorySlot(10, 0.3)} disabled={!connected} style={packBtn('#238636')}>
-                  {t('slot_10')}
+                <button onClick={() => buyInventorySlot(10, 0.3, 'ten')} disabled={!connected || purchasedSlots.ten || maxInventorySlots >= MAX_SLOTS} style={{ ...packBtn('#238636'), opacity: purchasedSlots.ten || maxInventorySlots >= MAX_SLOTS ? 0.5 : 1, cursor: purchasedSlots.ten || maxInventorySlots >= MAX_SLOTS ? 'not-allowed' : 'pointer' }}>
+                  +10 Slots (0.3 SOL) {purchasedSlots.ten && '(Purchased)'}
                 </button>
-                <button onClick={() => buyInventorySlot(15, 0.5)} disabled={!connected} style={packBtn('#8957e5')}>
-                  {t('slot_15')}
+                <button onClick={() => buyInventorySlot(15, 0.5, 'fifteen')} disabled={!connected || purchasedSlots.fifteen || maxInventorySlots >= MAX_SLOTS} style={{ ...packBtn('#8957e5'), opacity: purchasedSlots.fifteen || maxInventorySlots >= MAX_SLOTS ? 0.5 : 1, cursor: purchasedSlots.fifteen || maxInventorySlots >= MAX_SLOTS ? 'not-allowed' : 'pointer' }}>
+                  +15 Slots (0.5 SOL) {purchasedSlots.fifteen && '(Purchased)'}
                 </button>
               </div>
-              {!connected && (
-                <p style={{ textAlign: 'center', color: '#ff3366', marginTop: '10px' }}>
-                  {t('connect_slot')}
-                </p>
-              )}
+              {!connected && <p style={{ textAlign: 'center', color: '#ff3366', marginTop: '10px' }}>{t('connect_wallet')}</p>}
             </div>
 
-            {/* Kart Birleştirme Merkezi */}
             <div>
-              <h3 style={{ color: '#ffaa00', marginBottom: '12px' }}>{t('merge')}</h3>
+              <h3 style={{ color: '#ffaa00', marginBottom: '12px' }}>Card Fusion</h3>
               {inventory.length === 0 ? (
-                <p style={{ textAlign: 'center', color: '#8b949e' }}>{t('no_cards')}</p>
+                <p style={{ textAlign: 'center', color: '#8b949e' }}>No cards yet</p>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '12px' }}>
                   {inventory.map((gpu, index) => {
                     const isSelected = selectedCards.includes(index);
                     const isMaxTier = gpu.tier === 'PLATINUM';
-
                     return (
                       <div
                         key={index}
@@ -845,7 +746,6 @@ export default function App() {
                           cursor: isMaxTier ? 'not-allowed' : 'pointer',
                           opacity: isMaxTier ? 0.7 : 1,
                           boxShadow: isSelected ? '0 0 20px #00ffaa80' : 'none',
-                          transition: 'all 0.2s'
                         }}
                         onClick={() => !isMaxTier && toggleCardSelection(index)}
                       >
@@ -853,19 +753,16 @@ export default function App() {
                         <div style={{ fontSize: '12px', fontWeight: 'bold', margin: '4px 0' }}>{gpu.name}</div>
                         <img src={gpu.img} alt={gpu.name} style={{ width: '100%', height: '80px', objectFit: 'contain', borderRadius: '6px' }} />
                         <div style={{ color: '#56d364', fontSize: '12px', marginTop: '4px' }}>
-                          +{gpu.boost} GH/s ({t('level')} {gpu.level || 1})
+                          +{gpu.boost} GH/s (level {gpu.level || 1})
                         </div>
-
-                        {/* GEÇİCİ KART SİLME BUTONU */}
-                        <button disabled={true}
+                        <button
                           onClick={(e) => {
-                            e.stopPropagation(); // Kart seçilmesini engelle
-                            if (window.confirm("Bu kartı silmek istiyor musun?")) {
+                            e.stopPropagation();
+                            if (window.confirm("Delete this card?")) {
                               const newInventory = inventory.filter((_, i) => i !== index);
                               setInventory(newInventory);
                               setHashrate(prev => prev - gpu.boost);
-                              setToastMessage("Kart silindi!");
-                              setTimeout(() => setToastMessage(''), 3000);
+                              setToastMessage("Card deleted!");
                             }
                           }}
                           style={{
@@ -880,41 +777,18 @@ export default function App() {
                             width: '100%'
                           }}
                         >
-                          Kartı Sil
+                          Delete Card
                         </button>
-
-                        {isMaxTier && (
-                          <div style={{ marginTop: '8px', fontSize: '11px', color: '#ffaa00' }}>{t('max_tier')}</div>
-                        )}
+                        {isMaxTier && <div style={{ marginTop: '8px', fontSize: '11px', color: '#ffaa00' }}>Max Tier</div>}
                       </div>
                     );
                   })}
                 </div>
               )}
-
               {selectedCards.length === 2 && (
-                <button 
-                  onClick={fuseCards}
-                  style={{
-                    marginTop: '20px',
-                    background: '#ffaa00',
-                    color: '#000',
-                    padding: '12px 30px',
-                    borderRadius: '10px',
-                    fontWeight: 'bold',
-                    fontSize: '15px',
-                    width: '100%',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {t('merge')} (10 BIG)
+                <button onClick={fuseCards} style={{ marginTop: '20px', background: '#ffaa00', color: '#000', padding: '12px 30px', borderRadius: '10px', fontWeight: 'bold', fontSize: '15px', width: '100%', cursor: 'pointer' }}>
+                  Fuse Cards (10 BIG)
                 </button>
-              )}
-
-              {selectedCards.length > 2 && (
-                <p style={{ textAlign: 'center', color: '#ff3366', marginTop: '20px' }}>
-                  {t('select_two')}
-                </p>
               )}
             </div>
           </div>
@@ -925,7 +799,7 @@ export default function App() {
             {!isOpening && !multiDrop && (
               <div style={{ padding: '80px 20px' }}>
                 <img src="https://media.giphy.com/media/DJeE2LLTwqIfzF4Dpx/giphy.gif" alt="Mystery Pack" style={{ width: '360px', maxWidth: '85%', height: 'auto', borderRadius: '24px', boxShadow: '0 0 80px #58a6ff' }} />
-                <h2 style={{ fontSize: '34px', margin: '50px 0 40px 0' }}>{t('packs')}</h2>
+                <h2 style={{ fontSize: '34px', margin: '50px 0 40px 0' }}>Packs</h2>
                 <div style={{ display: 'flex', justifyContent: 'center', gap: '30px', flexWrap: 'wrap' }}>
                   <button onClick={() => openPacks(1)} style={packBtn('#21262d')}>x1 (1 BIG)</button>
                   <button onClick={() => openPacks(5)} style={packBtn('#238636')}>x5 (5 BIG)</button>
@@ -936,12 +810,12 @@ export default function App() {
             {isOpening && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px' }}>
                 <img src="https://media.giphy.com/media/DJeE2LLTwqIfzF4Dpx/giphy.gif" alt="Opening Pack" style={{ width: '500px', maxWidth: '90%', height: 'auto', borderRadius: '28px', boxShadow: '0 0 120px #a855f7' }} />
-                <h2 style={{ fontSize: '42px', marginTop: '40px', color: '#fbbf24' }}>{t('unbox')}</h2>
+                <h2 style={{ fontSize: '42px', marginTop: '40px', color: '#fbbf24' }}>Opening...</h2>
               </div>
             )}
             {multiDrop && !isOpening && (
               <div style={{ padding: '40px 20px' }}>
-                <h2 style={{ marginBottom: '32px', color: '#fbbf24' }}>{t('legendary_pulls')}</h2>
+                <h2 style={{ marginBottom: '32px', color: '#fbbf24' }}>Your Pulls</h2>
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '24px', maxWidth: '1000px', margin: '0 auto' }}>
                   {multiDrop.map((gpu, i) => (
                     <div key={i} style={{ background: 'linear-gradient(135deg, #161b22, #0d1117)', border: `3px solid ${gpu.color}`, borderRadius: '16px', padding: '20px', width: '240px' }}>
@@ -953,7 +827,7 @@ export default function App() {
                   ))}
                 </div>
                 <button onClick={() => setMultiDrop(null)} style={{ ...packBtn('#238636'), marginTop: '50px' }}>
-                  {t('install_cards')}
+                  Place Cards
                 </button>
               </div>
             )}
@@ -961,7 +835,7 @@ export default function App() {
         )}
       </div>
 
-      {/* Toast Bildirim */}
+      {/* Toast */}
       {toastMessage && (
         <div style={{
           position: 'fixed',
@@ -977,7 +851,6 @@ export default function App() {
           fontWeight: 'bold',
           zIndex: 1000,
           pointerEvents: 'none',
-          whiteSpace: 'pre-line',
           textAlign: 'center',
           maxWidth: '80%',
         }}>
@@ -985,7 +858,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Onay Kutusu (Level Up) */}
+      {/* Level Up Confirm */}
       {confirmLevelUp && (
         <div style={{
           position: 'fixed',
@@ -1001,45 +874,19 @@ export default function App() {
           textAlign: 'center',
           minWidth: '300px',
         }}>
-          <h3 style={{ marginBottom: '16px' }}>{t('level_up')}</h3>
+          <h3 style={{ marginBottom: '16px' }}>Level Up</h3>
           <p style={{ marginBottom: '20px' }}>
-            {t('level_up_confirm', { level: confirmLevelUp.nextLevel, cost: confirmLevelUp.cost })}<br/>
-            {t('boost_gain', { boost: ((levelBoostMultipliers[confirmLevelUp.nextLevel] - 1) * 100).toFixed(0) })}
+            Upgrade to level {confirmLevelUp.nextLevel} for {confirmLevelUp.cost} BIG?<br/>
+            Gain: +{((levelBoostMultipliers[confirmLevelUp.nextLevel] - 1) * 100).toFixed(0)}% boost!
           </p>
           <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
-            <button
-              onClick={confirmLevelUpAction}
-              style={{
-                background: '#00cc66',
-                color: '#000',
-                padding: '10px 24px',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-              }}
-            >
-              {t('confirm')}
-            </button>
-            <button
-              onClick={() => setConfirmLevelUp(null)}
-              style={{
-                background: '#444',
-                color: '#fff',
-                padding: '10px 24px',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-              }}
-            >
-              {t('cancel')}
-            </button>
+            <button onClick={confirmLevelUpAction} style={{ background: '#00cc66', color: '#000', padding: '10px 24px', borderRadius: '8px', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>Confirm</button>
+            <button onClick={() => setConfirmLevelUp(null)} style={{ background: '#444', color: '#fff', padding: '10px 24px', borderRadius: '8px', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>Cancel</button>
           </div>
         </div>
       )}
 
-      {/* Onay Kutusu (Tamir) */}
+      {/* Repair Confirm */}
       {confirmRepair !== null && (
         <div style={{
           position: 'fixed',
@@ -1055,45 +902,16 @@ export default function App() {
           textAlign: 'center',
           minWidth: '300px',
         }}>
-          <h3>Kartı Tamir Et</h3>
-          <p>
-            Kartı 10 BIG karşılığında tamir etmek istiyor musun?<br/>
-            (Enerji %100 olur)
-          </p>
+          <h3>Repair Card</h3>
+          <p>Repair for {REPAIR_COST} BIG?<br/>(Energy to 100%)</p>
           <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
-            <button
-              onClick={confirmRepairAction}
-              style={{
-                background: '#00cc66',
-                color: '#000',
-                padding: '10px 24px',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-              }}
-            >
-              Evet, Tamir Et
-            </button>
-            <button
-              onClick={() => setConfirmRepair(null)}
-              style={{
-                background: '#444',
-                color: '#fff',
-                padding: '10px 24px',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-              }}
-            >
-              İptal
-            </button>
+            <button onClick={confirmRepairAction} style={{ background: '#00cc66', color: '#000', padding: '10px 24px', borderRadius: '8px', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>Yes, Repair</button>
+            <button onClick={() => setConfirmRepair(null)} style={{ background: '#444', color: '#fff', padding: '10px 24px', borderRadius: '8px', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>Cancel</button>
           </div>
         </div>
       )}
 
-      {/* Havai Fişek Kutlaması */}
+      {/* Fusion Celebration */}
       {fuseCelebration && (
         <div style={{
           position: 'fixed',
@@ -1114,7 +932,7 @@ export default function App() {
             color: '#ffaa00',
             animation: 'celebrate 3s ease-out forwards',
           }}>
-            🎉🎆 {t('merge_success')}
+             Cards Fused
           </div>
         </div>
       )}
