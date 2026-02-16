@@ -22,7 +22,7 @@ interface GPU {
 
 export default function App() {
   const { t, i18n, ready } = useTranslation();
-  const { publicKey, connected, sendTransaction } = useWallet();
+  const { publicKey, connected, sendTransaction, disconnect } = useWallet();
   const { connection } = useConnection();
 
   if (!ready) {
@@ -41,10 +41,9 @@ export default function App() {
   const DAILY_POOL = 100000;
   const MAX_SLOTS = 35;
 
-  // Sesler (şimdilik external – istersen yerel yaparız)
-  const levelUpSound = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-coin-win-notification-1939.mp3');
+  const levelUpSound = new Audio('/sounds/level-up.mp3');
   levelUpSound.volume = 0.6;
-  const packOpenSound = new Audio('https://assets.mixkit.co/sfx/preview/mixkit-magical-coin-win-1938.mp3');
+  const packOpenSound = new Audio('/sounds/pack-open.mp3');
   packOpenSound.volume = 0.5;
 
   const loadGame = () => {
@@ -76,7 +75,7 @@ export default function App() {
       lastHalvingTime: Date.now(),
       currentHalvingCycle: 0,
       lastOpenTime: Date.now(),
-      paidEntry: false,
+      paidEntry: false, // Test için her seferinde false (gerçekte true kalır)
       maxInventorySlots: 5,
       purchasedSlots: { five: false, ten: false, fifteen: false }
     };
@@ -114,7 +113,19 @@ export default function App() {
   const dailyPerUser = DAILY_POOL / activeUsers;
   const perSecondPerUser = dailyPerUser / 86400;
 
-  // Sayfa yüklendiğinde verileri yükle
+  // Disconnect + Reset
+  const handleDisconnect = async () => {
+    try {
+      await disconnect();
+      setPaidEntry(false);
+      localStorage.removeItem('gpu_final_v2');
+      setCurrentScreen('main');
+      window.location.reload(); // Tam temizlik için
+    } catch (err) {
+      console.error('Disconnect error:', err);
+    }
+  };
+
   useEffect(() => {
     const data = loadGame();
     setPaidEntry(!!data.paidEntry);
@@ -130,7 +141,6 @@ export default function App() {
     setPurchasedSlots(data.purchasedSlots || { five: false, ten: false, fifteen: false });
   }, []);
 
-  // Değişiklikleri localStorage'a kaydet
   useEffect(() => {
     const data = {
       balance, unclaimed, hashrate, inventory, totalMined,
@@ -140,7 +150,6 @@ export default function App() {
     localStorage.setItem('gpu_final_v2', JSON.stringify(data));
   }, [balance, unclaimed, hashrate, inventory, totalMined, lastHalvingTime, currentHalvingCycle, lastOpenTime, paidEntry, maxInventorySlots, purchasedSlots]);
 
-  // Enerji düşüşü
   useEffect(() => {
     const interval = setInterval(() => {
       setInventory(prev => prev.map(gpu => {
@@ -162,7 +171,6 @@ export default function App() {
     }, 0);
   }, [inventory]);
 
-  // BIG kazancı (her saniye)
   useEffect(() => {
     const timer = setInterval(() => {
       const ratio = effectiveHashrate / 100;
@@ -171,7 +179,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [effectiveHashrate, activeUsers]);
 
-  // Offline kazanç hesabı
   useEffect(() => {
     const now = Date.now();
     const passed = (now - lastOpenTime) / 1000;
@@ -187,7 +194,6 @@ export default function App() {
     setLastOpenTime(now);
   }, [effectiveHashrate, activeUsers]);
 
-  // On-chain BIG bakiyesi
   useEffect(() => {
     if (!connected || !publicKey) return;
     const fetch = async () => {
@@ -202,7 +208,6 @@ export default function App() {
     return () => clearInterval(int);
   }, [connected, publicKey]);
 
-  // Toast timeout
   useEffect(() => {
     if (toastMessage) {
       const timer = setTimeout(() => setToastMessage(''), 5000);
@@ -211,7 +216,7 @@ export default function App() {
   }, [toastMessage]);
 
   const payEntryFee = async () => {
-    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
+    if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
     
     try {
       const tx = new Transaction().add(
@@ -240,7 +245,7 @@ export default function App() {
       setPaidEntry(true);
       setMaxInventorySlots(5);
 
-      setToastMessage(t('bonus_card_added'));
+      setToastMessage('Bonus card added!');
       setTimeout(() => setCurrentScreen('main'), 500);
     } catch (err: any) {
       setToastMessage(`Payment error: ${err.message || 'Unknown error'}`);
@@ -248,62 +253,54 @@ export default function App() {
   };
 
   const claimUnclaimed = async () => {
-  if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
-  if (unclaimed < 0.01) return setToastMessage('Not enough BIG!');
+    if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
+    if (unclaimed < 0.01) return setToastMessage('Not enough BIG!');
 
-  try {
-    // 1. Fee ödemesi (herkes öder)
-    const feeTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: publicKey,
-        toPubkey: DEV_WALLET,
-        lamports: 0.001 * LAMPORTS_PER_SOL,
-      })
-    );
-    const feeSig = await sendTransaction(feeTx, connection);
-    await connection.confirmTransaction(feeSig, 'confirmed');
+    try {
+      const feeTx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: publicKey,
+          toPubkey: DEV_WALLET,
+          lamports: 0.001 * LAMPORTS_PER_SOL,
+        })
+      );
+      const feeSig = await sendTransaction(feeTx, connection);
+      await connection.confirmTransaction(feeSig, 'confirmed');
 
-    // 2. Mint işlemi (MINT AUTHORITY = KULLANICI CÜZDANI)
-    const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
-    const mintTx = new Transaction().add(
-      createMintToInstruction(
-        BIG_MINT, 
-        YOUR_ATA, 
-        publicKey,        // ← BURASI ÖNEMLİ: Authority artık kullanıcı
-        amount
-      )
-    );
+      const amount = BigInt(Math.floor(unclaimed * 1_000_000_000));
+      const mintTx = new Transaction().add(
+        createMintToInstruction(BIG_MINT, YOUR_ATA, publicKey, amount)
+      );
 
-    // Blockhash ve context slot ekle (Phantom hatalarını önler)
-    const { context } = await connection.getLatestBlockhashAndContext();
-    mintTx.recentBlockhash = context.blockhash;
-    mintTx.feePayer = publicKey;
+      const { context } = await connection.getLatestBlockhashAndContext();
+      mintTx.recentBlockhash = context.blockhash;
+      mintTx.feePayer = publicKey;
 
-    const mintSig = await sendTransaction(mintTx, connection, {
-      minContextSlot: context.slot,
-      skipPreflight: true,  // Hız için
-    });
-    await connection.confirmTransaction(mintSig, 'confirmed');
+      const mintSig = await sendTransaction(mintTx, connection, {
+        minContextSlot: context.slot,
+        skipPreflight: true,
+      });
+      await connection.confirmTransaction(mintSig, 'confirmed');
 
-    setToastMessage(`Successfully claimed ${unclaimed.toFixed(4)} BIG!`);
-    setBalance(b => b + unclaimed);
-    setTotalMined(t => t + unclaimed);
-    setUnclaimed(0);
-  } catch (err: any) {
-    console.error('Claim error:', err);
-    setToastMessage('Claim failed: ' + (err.message || 'Unexpected error'));
-  }
-};
+      setToastMessage(`Successfully claimed ${unclaimed.toFixed(4)} BIG!`);
+      setBalance(b => b + unclaimed);
+      setTotalMined(t => t + unclaimed);
+      setUnclaimed(0);
+    } catch (err: any) {
+      console.error('Claim error:', err);
+      setToastMessage('Claim failed: ' + (err.message || 'Unexpected error'));
+    }
+  };
 
   const openPacks = async (count: number) => {
     const currentSlots = inventory.length;
     const maxAllowed = Math.min(MAX_SLOTS, maxInventorySlots);
     if (currentSlots + count > maxAllowed) {
-      return setToastMessage(t('inventory_full', { max: MAX_SLOTS }));
+      return setToastMessage(`Inventory full! Max ${MAX_SLOTS} cards. Buy slots!`);
     }
-    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
+    if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
     const price = count === 1 ? 1 : count === 5 ? 5 : 10;
-    if (onChainBalance < price) return setToastMessage(t('not_enough_big'));
+    if (onChainBalance < price) return setToastMessage(`Not enough BIG! (${price} needed)`);
 
     setIsOpening(true);
     setMultiDrop(null);
@@ -344,7 +341,7 @@ export default function App() {
 
     const nextLevel = (card.level || 1) + 1;
     const cost = levelCosts[nextLevel];
-    if (balance < cost) return setToastMessage(t('not_enough_big'));
+    if (balance < cost) return setToastMessage(`Not enough BIG! (${cost} needed)`);
 
     setConfirmLevelUp({ index, nextLevel, cost });
   };
@@ -359,7 +356,7 @@ export default function App() {
     setInventory(newInventory);
 
     const boostGain = ((levelBoostMultipliers[nextLevel] - 1) * 100).toFixed(0);
-    setToastMessage(t('level_up_success', { level: nextLevel, boost: boostGain }));
+    setToastMessage(`Level ${nextLevel} upgraded! +${boostGain}% boost gained!`);
 
     levelUpSound.currentTime = 0;
     levelUpSound.play().catch(() => {});
@@ -371,7 +368,7 @@ export default function App() {
     setSelectedCards(prev => {
       if (prev.includes(index)) return prev.filter(i => i !== index);
       if (prev.length >= 2) {
-        setToastMessage(t('select_two'));
+        setToastMessage('You can only select 2 cards!');
         return prev;
       }
       return [...prev, index];
@@ -379,16 +376,16 @@ export default function App() {
   };
 
   const fuseCards = () => {
-    if (selectedCards.length !== 2) return setToastMessage(t('select_two'));
+    if (selectedCards.length !== 2) return setToastMessage('Select 2 cards!');
 
     const [i1, i2] = selectedCards.sort((a, b) => a - b);
     const card1 = inventory[i1];
     const card2 = inventory[i2];
 
-    if (card1.name !== card2.name) return setToastMessage(t('same_card'));
-    if (card1.tier === 'PLATINUM') return setToastMessage(t('max_tier'));
+    if (card1.name !== card2.name) return setToastMessage('Must be the same card!');
+    if (card1.tier === 'PLATINUM') return setToastMessage('This card is max tier!');
 
-    if (balance < 10) return setToastMessage(t('not_enough_big'));
+    if (balance < 10) return setToastMessage('Not enough BIG! (10 needed)');
 
     setBalance(b => b - 10);
 
@@ -406,15 +403,15 @@ export default function App() {
     setInventory(newInventory);
     setSelectedCards([]);
 
-    setToastMessage(t('merge_success'));
+    setToastMessage('Cards fused successfully!');
     setFuseCelebration(true);
     setTimeout(() => setFuseCelebration(false), 3000);
   };
 
   const buyInventorySlot = async (slotsToAdd: number, solAmount: number, type: 'five' | 'ten' | 'fifteen') => {
-    if (!connected || !publicKey) return setToastMessage(t('connect_wallet'));
-    if (purchasedSlots[type]) return setToastMessage(t('already_purchased'));
-    if (maxInventorySlots + slotsToAdd > MAX_SLOTS) return setToastMessage(t('max_slots_reached', { max: MAX_SLOTS }));
+    if (!connected || !publicKey) return setToastMessage('Wallet not connected!');
+    if (purchasedSlots[type]) return setToastMessage('This slot pack already purchased!');
+    if (maxInventorySlots + slotsToAdd > MAX_SLOTS) return setToastMessage(`Max ${MAX_SLOTS} slots possible!`);
 
     try {
       const tx = new Transaction().add(
@@ -429,14 +426,14 @@ export default function App() {
 
       setMaxInventorySlots(prev => Math.min(MAX_SLOTS, prev + slotsToAdd));
       setPurchasedSlots(prev => ({ ...prev, [type]: true }));
-      setToastMessage(t('slots_added', { added: slotsToAdd, total: maxInventorySlots + slotsToAdd }));
+      setToastMessage(`${slotsToAdd} slots added! Total: ${Math.min(MAX_SLOTS, maxInventorySlots + slotsToAdd)}`);
     } catch (err: any) {
       setToastMessage(`Payment error: ${err.message || 'Unknown error'}`);
     }
   };
 
   const requestRepair = (index: number) => {
-    if (balance < REPAIR_COST) return setToastMessage(t('not_enough_big'));
+    if (balance < REPAIR_COST) return setToastMessage('Not enough BIG!');
     setConfirmRepair(index);
   };
 
@@ -449,7 +446,7 @@ export default function App() {
       newInv[index] = { ...newInv[index], energy: 100, lastEnergyUpdate: Date.now() };
       return newInv;
     });
-    setToastMessage(t('repair_success'));
+    setToastMessage('Card repaired! (+100 energy)');
     setConfirmRepair(null);
   };
 
@@ -496,7 +493,7 @@ export default function App() {
     cursor: canLevelUp ? 'pointer' : 'not-allowed',
   });
 
-  // Entry screen (0.1 SOL fee)
+  // Giriş ekranı – X butonu eklendi
   if (!paidEntry) {
     return (
       <div style={{
@@ -531,27 +528,57 @@ export default function App() {
             <DynamicWalletMultiButton />
           </Suspense>
           {connected && (
-            <button
-              onClick={payEntryFee}
-              style={{
-                background: 'linear-gradient(135deg, #00cc66, #009933)',
-                color: '#fff',
-                padding: '16px 60px',
-                fontSize: '18px',
-                fontWeight: 'bold',
-                borderRadius: '12px',
-                border: 'none',
-                cursor: 'pointer',
-                marginTop: '20px',
-                boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
-              }}
-            >
-              Pay 0.1 SOL & Enter
-            </button>
+            <>
+              <button
+                onClick={payEntryFee}
+                style={{
+                  background: 'linear-gradient(135deg, #00cc66, #009933)',
+                  color: '#fff',
+                  padding: '16px 60px',
+                  fontSize: '18px',
+                  fontWeight: 'bold',
+                  borderRadius: '12px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  marginTop: '20px',
+                  boxShadow: '0 0 30px rgba(0, 204, 102, 0.6)',
+                }}
+              >
+                Pay 0.1 SOL & Enter
+              </button>
+
+              <button
+                onClick={() => window.location.href = '/api/auth/x-login'}
+                style={{
+                  background: '#000000',
+                  color: '#ffffff',
+                  padding: '14px 32px',
+                  borderRadius: '999px',
+                  border: '2px solid #ffffff',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  marginTop: '16px',
+                  fontSize: '16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '10px',
+                  boxShadow: '0 4px 15px rgba(255,255,255,0.1)',
+                  width: '100%',
+                  maxWidth: '320px',
+                  margin: '16px auto 0 auto',
+                }}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="white">
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+                </svg>
+                Connect with X to Play
+              </button>
+            </>
           )}
           {!connected && (
             <p style={{ marginTop: '20px', color: '#ff3366', fontSize: '14px' }}>
-              {t('connect_wallet')}
+              Wallet not connected!
             </p>
           )}
         </div>
@@ -561,7 +588,7 @@ export default function App() {
 
   return (
     <div style={{ backgroundColor: '#010409', color: '#f0f6fc', minHeight: '100vh', padding: '20px 30px', fontFamily: 'monospace', position: 'relative' }}>
-      {/* NAV + Flags + Wallet */}
+      {/* NAV + Disconnect butonu */}
       <div style={{ maxWidth: '1000px', margin: '0 auto 25px auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h1 style={{ fontSize: '18px', color: '#58a6ff' }}>BIGHASH</h1>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -569,30 +596,28 @@ export default function App() {
           <button onClick={() => setCurrentScreen('upgrades')} style={navBtn(currentScreen === 'upgrades')}>Upgrades</button>
           <button onClick={() => setCurrentScreen('market')} style={navBtn(currentScreen === 'market')}>Market</button>
 
-          {/* Flags – English first */}
+          {/* Flags */}
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <img
-              src="https://flagcdn.com/24x18/gb.png"
-              alt="English"
-              title="English"
-              onClick={() => i18n.changeLanguage('en')}
-              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'en' ? 1 : 0.5, transform: i18n.language === 'en' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'en' ? '0 0 6px #58a6ff' : 'none' }}
-            />
-            <img
-              src="https://flagcdn.com/24x18/tr.png"
-              alt="Türkçe"
-              title="Türkçe"
-              onClick={() => i18n.changeLanguage('tr')}
-              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'tr' ? 1 : 0.5, transform: i18n.language === 'tr' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'tr' ? '0 0 6px #58a6ff' : 'none' }}
-            />
-            <img
-              src="https://flagcdn.com/24x18/es.png"
-              alt="Español"
-              title="Español"
-              onClick={() => i18n.changeLanguage('es')}
-              style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'es' ? 1 : 0.5, transform: i18n.language === 'es' ? 'scale(1.2)' : 'scale(1)', boxShadow: i18n.language === 'es' ? '0 0 6px #58a6ff' : 'none' }}
-            />
+            <img src="https://flagcdn.com/24x18/gb.png" alt="English" onClick={() => i18n.changeLanguage('en')} style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'en' ? 1 : 0.5, transform: i18n.language === 'en' ? 'scale(1.2)' : 'scale(1)' }} />
+            <img src="https://flagcdn.com/24x18/tr.png" alt="Türkçe" onClick={() => i18n.changeLanguage('tr')} style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'tr' ? 1 : 0.5, transform: i18n.language === 'tr' ? 'scale(1.2)' : 'scale(1)' }} />
+            <img src="https://flagcdn.com/24x18/es.png" alt="Español" onClick={() => i18n.changeLanguage('es')} style={{ width: '24px', height: '18px', borderRadius: '3px', cursor: 'pointer', opacity: i18n.language === 'es' ? 1 : 0.5, transform: i18n.language === 'es' ? 'scale(1.2)' : 'scale(1)' }} />
           </div>
+
+          {/* Disconnect butonu */}
+          <button
+            onClick={handleDisconnect}
+            style={{
+              background: '#ff3366',
+              color: '#fff',
+              padding: '8px 16px',
+              borderRadius: '8px',
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: '14px',
+            }}
+          >
+            Disconnect
+          </button>
 
           <Suspense fallback={<button style={{ background: '#444', color: '#888', padding: '6px 14px', borderRadius: '6px', border: 'none', cursor: 'not-allowed' }}>Loading...</button>}>
             <DynamicWalletMultiButton />
@@ -720,7 +745,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Upgrades ekranı İngilizce */}
+        {/* Upgrades ve Market ekranları aynı */}
         {currentScreen === 'upgrades' && (
           <div style={cardStyle('#30363d')}>
             <h2 style={{ marginBottom: '28px', textAlign: 'center', fontSize: '24px' }}>Upgrades</h2>
@@ -738,7 +763,7 @@ export default function App() {
                   +15 Slots (0.5 SOL) {purchasedSlots.fifteen && '(Purchased)'}
                 </button>
               </div>
-              {!connected && <p style={{ textAlign: 'center', color: '#ff3366', marginTop: '10px' }}>{t('connect_wallet')}</p>}
+              {!connected && <p style={{ textAlign: 'center', color: '#ff3366', marginTop: '10px' }}>Wallet not connected!</p>}
             </div>
 
             <div>
@@ -928,7 +953,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Fusion Celebration */}
       {fuseCelebration && (
         <div style={{
           position: 'fixed',
@@ -949,7 +973,7 @@ export default function App() {
             color: '#ffaa00',
             animation: 'celebrate 3s ease-out forwards',
           }}>
-             Cards Fused
+            Cards Fused!
           </div>
         </div>
       )}
