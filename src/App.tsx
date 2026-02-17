@@ -548,7 +548,7 @@ export default function App() {
               </button>
 
               <button
-                onClick={() => window.location.href = '/api/auth/x-login'}
+                onClick={() => window.location.href = '/api/x-login'}
                 style={{
                   background: '#000000',
                   color: '#ffffff',
