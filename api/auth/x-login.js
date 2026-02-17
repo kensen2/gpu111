@@ -1,4 +1,4 @@
-// api/auth/x-login.js (son hali)
+// api/auth/x-login.js (son hali – code_verifier query'ye eklendi)
 import crypto from 'crypto';
 
 export default async function handler(req, res) {
@@ -15,11 +15,9 @@ export default async function handler(req, res) {
     scope: 'users.read tweet.read offline.access',
     state,
     code_challenge: codeChallenge,
-    code_challenge_method: 'S256'
+    code_challenge_method: 'S256',
+    code_verifier: codeVerifier  // ← EKLE (callback'te kullanmak için)
   });
-
-  // code_verifier'ı da query'ye ekliyoruz (callback'te kullanmak için)
-  params.append('code_verifier', codeVerifier);  // ← EKLE
 
   const authUrl = `https://x.com/i/oauth2/authorize?${params.toString()}`;
   res.redirect(authUrl);
