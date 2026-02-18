@@ -1,25 +1,21 @@
-export default function handler(req, res) {
-  console.log('x-login endpoint çağrıldı - method:', req.method);
+import crypto from 'crypto';
 
-  if (req.method !== 'GET') {
-    console.error('Method not allowed');
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
+export default function handler(req, res) {
+  console.log('x-login endpoint çağrıldı');
+
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
   const clientId = process.env.X_CLIENT_ID;
-  const clientSecret = process.env.X_CLIENT_SECRET;
+  if (!clientId) return res.status(500).json({ error: 'Missing X_CLIENT_ID' });
 
-  console.log('Client ID:', clientId ? 'var' : 'yok');
-  console.log('Client Secret:', clientSecret ? 'var' : 'yok');
+  // PKCE için doğru code_verifier ve code_challenge üret
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto
+    .createHash('sha256')
+    .update(codeVerifier)
+    .digest('base64url');
 
-  if (!clientId || !clientSecret) {
-    console.error('Missing env variables');
-    return res.status(500).json({ error: 'Missing credentials' });
-  }
-
-  const state = Math.random().toString(36).substring(2);
-  const codeVerifier = Math.random().toString(36).substring(2, 15);
-  const codeChallenge = codeVerifier; // Basit test için plain (gerçekte SHA256 kullan)
+  const state = crypto.randomBytes(16).toString('hex');
 
   const redirectUri = req.headers.host.includes('localhost') 
     ? 'http://localhost:5173/api/x-callback'
@@ -32,11 +28,12 @@ export default function handler(req, res) {
     scope: 'users.read tweet.read offline.access',
     state,
     code_challenge: codeChallenge,
-    code_challenge_method: 'plain',
+    code_challenge_method: 'S256',
   });
 
   const authUrl = `https://x.com/i/oauth2/authorize?${params.toString()}`;
   console.log('X izin ekranına yönlendiriliyor:', authUrl);
 
-  res.redirect(authUrl);
+  // code_verifier'ı state ile birlikte callback'e geçir (güvenli şekilde)
+  res.redirect(authUrl + `&code_verifier=${codeVerifier}`);
 }

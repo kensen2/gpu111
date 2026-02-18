@@ -1,32 +1,42 @@
 export default async function handler(req, res) {
-  console.log('Callback called with query:', req.query);
-  console.log('Headers:', req.headers);
+  console.log('x-callback endpoint çağrıldı - query:', req.query);
 
-  const { code, state, code_verifier } = req.query;
+  const { code, state, code_verifier, error, error_description } = req.query;
 
-  if (!code) {
-    console.error('Missing code');
-    return res.status(400).json({ error: 'Missing authorization code' });
+  if (error) {
+    console.error('X error:', error, error_description);
+    return res.redirect(`/?error=${error}`);
+  }
+
+  if (!code || !code_verifier) {
+    console.error('Missing code or code_verifier');
+    return res.status(400).json({ error: 'Missing required parameters' });
   }
 
   try {
-    const redirectUri = req.headers.host.includes('localhost') 
-      ? 'http://localhost:5173/api/x-callback'
-      : `https://${req.headers.host}/api/x-callback`;
+    const clientId = process.env.X_CLIENT_ID;
+    const clientSecret = process.env.X_CLIENT_SECRET;
 
-    console.log('Using redirect_uri:', redirectUri);
+    if (!clientId || !clientSecret) {
+      console.error('Missing env variables');
+      return res.status(500).json({ error: 'Server configuration error' });
+    }
+
+    const redirectUri = `https://${req.headers.host}/api/x-callback`;
+
+    console.log('Token exchange - redirect_uri:', redirectUri);
 
     const tokenResponse = await fetch('https://api.x.com/2/oauth2/token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        Authorization: `Basic ${Buffer.from(`${process.env.X_CLIENT_ID}:${process.env.X_CLIENT_SECRET}`).toString('base64')}`,
+        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
       },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         code,
         redirect_uri: redirectUri,
-        code_verifier: code_verifier || ''
+        code_verifier: code_verifier
       }).toString(),
     });
 
@@ -35,7 +45,7 @@ export default async function handler(req, res) {
 
     if (tokenData.error) {
       console.error('Token error:', tokenData);
-      return res.status(400).json({ error: tokenData.error });
+      return res.redirect(`/?error=${tokenData.error}`);
     }
 
     const userResponse = await fetch('https://api.x.com/2/users/me', {
@@ -46,7 +56,7 @@ export default async function handler(req, res) {
     console.log('User data:', userData);
 
     if (userData.errors) {
-      return res.status(400).json({ error: userData.errors[0].message });
+      return res.redirect('/?error=user_failed');
     }
 
     const inviteCode = Math.random().toString(36).substring(2, 10).toUpperCase();
@@ -55,6 +65,6 @@ export default async function handler(req, res) {
     res.redirect(`/devnet?x_username=${userData.data.username}&invite_code=${inviteCode}`);
   } catch (error) {
     console.error('Callback error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.redirect('/?error=callback_failed');
   }
 }
