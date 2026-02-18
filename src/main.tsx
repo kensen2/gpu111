@@ -1,4 +1,3 @@
-// src/main.tsx
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.tsx';
@@ -7,7 +6,7 @@ import { WalletModalProvider } from '@solana/wallet-adapter-react-ui';
 import { PhantomWalletAdapter, SolflareWalletAdapter } from '@solana/wallet-adapter-wallets';
 import { clusterApiUrl } from '@solana/web3.js';
 import '@solana/wallet-adapter-react-ui/styles.css';
-import './i18n.js';  // ← Uzantılı yaz (önceki mesajda uzantısızdı, bu patlatabilir)
+import './i18n';  // uzantı olmadan yaz, Vite otomatik çözer
 
 const endpoint = clusterApiUrl('devnet');
 const wallets = [

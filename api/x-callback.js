@@ -1,16 +1,21 @@
-// api/auth/x-callback.js (güncel ve çalışan hali)
 export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
+  console.log('Callback called with query:', req.query);
+  console.log('Headers:', req.headers);
 
   const { code, state, code_verifier } = req.query;
 
   if (!code) {
+    console.error('Missing code');
     return res.status(400).json({ error: 'Missing authorization code' });
   }
 
   try {
+    const redirectUri = req.headers.host.includes('localhost') 
+      ? 'http://localhost:5173/api/x-callback'
+      : `https://${req.headers.host}/api/x-callback`;
+
+    console.log('Using redirect_uri:', redirectUri);
+
     const tokenResponse = await fetch('https://api.x.com/2/oauth2/token', {
       method: 'POST',
       headers: {
@@ -19,34 +24,35 @@ export default async function handler(req, res) {
       },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
-        code: code,
-        redirect_uri: 'https://bighash-game-test.vercel.app/api/auth/x-callback',
-        code_verifier: code_verifier || ''  // Eğer verifier gelmiyorsa boş bırak, ama gelmeli
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: code_verifier || ''
       }).toString(),
     });
 
     const tokenData = await tokenResponse.json();
+    console.log('Token response:', tokenData);
 
     if (tokenData.error) {
       console.error('Token error:', tokenData);
-      return res.status(400).json({ error: tokenData.error_description || tokenData.error });
+      return res.status(400).json({ error: tokenData.error });
     }
 
-    // Username'i al
     const userResponse = await fetch('https://api.x.com/2/users/me', {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-      },
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
 
     const userData = await userResponse.json();
+    console.log('User data:', userData);
 
     if (userData.errors) {
       return res.status(400).json({ error: userData.errors[0].message });
     }
 
-    // Başarılıysa dashboard'a yönlendir
-    res.redirect(`/dashboard?x_username=${userData.data.username}&x_connected=true`);
+    const inviteCode = Math.random().toString(36).substring(2, 10).toUpperCase();
+    console.log('Invite code:', inviteCode);
+
+    res.redirect(`/devnet?x_username=${userData.data.username}&invite_code=${inviteCode}`);
   } catch (error) {
     console.error('Callback error:', error);
     res.status(500).json({ error: 'Internal server error' });

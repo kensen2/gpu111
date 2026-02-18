@@ -1,24 +1,42 @@
-// api/auth/x-login.js (son hali – code_verifier query'ye eklendi)
-import crypto from 'crypto';
+export default function handler(req, res) {
+  console.log('x-login endpoint çağrıldı - method:', req.method);
 
-export default async function handler(req, res) {
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+  if (req.method !== 'GET') {
+    console.error('Method not allowed');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
 
-  const state = crypto.randomBytes(16).toString('hex');
-  const codeVerifier = crypto.randomBytes(32).toString('base64url');
-  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  const clientId = process.env.X_CLIENT_ID;
+  const clientSecret = process.env.X_CLIENT_SECRET;
+
+  console.log('Client ID:', clientId ? 'var' : 'yok');
+  console.log('Client Secret:', clientSecret ? 'var' : 'yok');
+
+  if (!clientId || !clientSecret) {
+    console.error('Missing env variables');
+    return res.status(500).json({ error: 'Missing credentials' });
+  }
+
+  const state = Math.random().toString(36).substring(2);
+  const codeVerifier = Math.random().toString(36).substring(2, 15);
+  const codeChallenge = codeVerifier; // Basit test için plain (gerçekte SHA256 kullan)
+
+  const redirectUri = req.headers.host.includes('localhost') 
+    ? 'http://localhost:5173/api/x-callback'
+    : `https://${req.headers.host}/api/x-callback`;
 
   const params = new URLSearchParams({
     response_type: 'code',
-    client_id: process.env.X_CLIENT_ID,
-    redirect_uri: 'https://bighash-game-test.vercel.app/api/auth/x-callback',
+    client_id: clientId,
+    redirect_uri: redirectUri,
     scope: 'users.read tweet.read offline.access',
     state,
     code_challenge: codeChallenge,
-    code_challenge_method: 'S256',
-    code_verifier: codeVerifier  // ← EKLE (callback'te kullanmak için)
+    code_challenge_method: 'plain',
   });
 
   const authUrl = `https://x.com/i/oauth2/authorize?${params.toString()}`;
+  console.log('X izin ekranına yönlendiriliyor:', authUrl);
+
   res.redirect(authUrl);
 }
