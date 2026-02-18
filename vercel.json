@@ -1,10 +1,49 @@
 {
   "functions": {
-    "api/x-login.js": { "memory": 1024, "maxDuration": 60 },
-    "api/x-callback.js": { "memory": 1024, "maxDuration": 60 }
+    "api/x-login.js": {
+      "memory": 1024,
+      "maxDuration": 60
+    },
+    "api/x-callback.js": {
+      "memory": 1024,
+      "maxDuration": 60
+    }
   },
   "rewrites": [
-    { "source": "/api/auth/x-login", "destination": "/api/x-login" },
-    { "source": "/api/auth/x-callback", "destination": "/api/x-callback" }
+    {
+      "source": "/api/auth/x-login",
+      "destination": "/api/x-login.js"
+    },
+    {
+      "source": "/api/auth/x-callback",
+      "destination": "/api/x-callback.js"
+    },
+    {
+      "source": "/api/x-login",
+      "destination": "/api/x-login.js"
+    },
+    {
+      "source": "/api/x-callback",
+      "destination": "/api/x-callback.js"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Access-Control-Allow-Methods",
+          "value": "GET, POST, OPTIONS"
+        },
+        {
+          "key": "Access-Control-Allow-Headers",
+          "value": "Content-Type, Authorization"
+        }
+      ]
+    }
   ]
 }
