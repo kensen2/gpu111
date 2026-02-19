@@ -1,40 +1,23 @@
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
 
+// https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
   server: {
-  allowedHosts: ['all']  // geçici olarak tüm host'lara izin ver (test için)
-}
-});
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { nodePolyfills } from 'vite-plugin-node-polyfills'
-
-export default defineConfig({
-  plugins: [
-    react(),
-    nodePolyfills({
-      include: ['buffer'],
-      globals: {
-        Buffer: true,
-      },
-    }),
-  ],
-  base: '/', // Vercel için zorunlu
-  build: {
-    target: 'esnext',
+    allowedHosts: [
+      'localhost',
+      '127.0.0.1',
+      '.ngrok-free.dev' // ngrok subdomain'leri için
+    ],
+    host: true, // dışarıya açmak için (ngrok ile kullanırken önemli)
   },
   define: {
-    global: 'globalThis',
+    global: 'globalThis', // Buffer hatası için polyfill
   },
-  server: {
-    mimeTypes: {
-      'js': 'application/javascript',
-      'mjs': 'application/javascript',
+  resolve: {
+    alias: {
+      buffer: 'buffer',
     },
-  },
-  optimizeDeps: {
-    include: ['@solana/web3.js', '@solana/spl-token'],
   },
 })
